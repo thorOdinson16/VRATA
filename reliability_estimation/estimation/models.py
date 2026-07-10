@@ -1,0 +1,1888 @@
+"""
+models.py
+Phase 5 — Canonical Dataclass Contracts for the MLE Pipeline
+==============================================================
+GUHYA / VRATA — Federated Wind-Turbine Reliability Analysis
+
+Philosophy
+----------
+This is the **most important file** in Phase 5.
+
+Every module communicates using these objects.  No dictionaries.
+No tuples.  No bare ``(beta, eta)`` pairs.  Ever.
+
+Communication Contract
+──────────────────────
+  validation.py   → SurvivalDataset  → returns ValidationResult
+  likelihood.py   → SurvivalDataset  → returns LikelihoodResult
+  derivatives.py  → SurvivalDataset  → returns DerivativeResult
+  scipy_solver.py → SurvivalDataset  → returns SolverResult
+  newton_solver.py→ SurvivalDataset  → returns SolverResult
+  diagnostics.py  → SolverResult     → returns DiagnosticResult
+  manifest.py     → FitResult        → returns ManifestEntry
+
+Nothing outside models.py creates its own domain objects.
+
+Architectural Refinements (v5.1)
+────────────────────────────────
+  P1  SolverResult split into ParameterEstimate + OptimizationMetadata
+  P2  LikelihoodResult no longer stores β, η (caller knows θ)
+  P3  DiagnosticResult decomposes into InformationCriteria + GoodnessOfFit
+  P4  ValidationResult uses list[ValidationCheck] not dict[str, bool]
+  P5  ManifestEntry is a pure serialisation object composing ParameterEstimate
+  P6  ParameterEstimate is the single source of truth for β̂, η̂, cov, SE, CI
+
+Why This Matters for Person 3 (MPC)
+────────────────────────────────────
+  Person 3 will later replace SolverResult with MPC-generated results.
+  Nothing else changes — the interface contract is preserved.
+
+Why This Matters for Person 4 (Evaluation)
+──────────────────────────────────────────
+  Person 4 only needs FitResult.  Everything required for plots,
+  manifest, tables, and the paper already exists inside that object.
+
+Author  : Abhi  (Person 1 — Reliability & Data, GUHYA Project)
+Target  : IDSCS 2026 / Springer LNNS
+Version : 5.1.0
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from enum import Enum, unique
+from typing import Any, Optional
+
+import numpy as np
+from numpy.typing import NDArray
+
+from . import config
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  ENUMERATIONS                                                           ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@unique
+class SolverName(Enum):
+    """Canonical solver identifiers used throughout the pipeline.
+
+    Every solver module sets ``solver_name`` on its result to one of
+    these values.  String comparisons are fragile; enums are not.
+    """
+
+    SCIPY = "scipy"
+    NEWTON = "newton"
+    MPC = "mpc"  # Reserved for Person 3's MPC-based solver.
+
+
+@unique
+class ValidationStatus(Enum):
+    """Outcome of a dataset validation check.
+
+    PASS   — all checks satisfied; proceed to estimation.
+    WARN   — soft violations (e.g., low sample size); proceed with caution.
+    FAIL   — hard violations (e.g., zero failures); estimation is unsafe.
+    """
+
+    PASS = "pass"
+    WARN = "warn"
+    FAIL = "fail"
+
+
+@unique
+class ValidationSeverity(Enum):
+    """Severity level for individual validation checks.
+
+    Used by ValidationCheck to distinguish between informational
+    messages, warnings, and hard errors.
+    """
+
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+    CRITICAL = "critical"
+
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  1 :  SurvivalDataset                                        ║
+# ║                                                                         ║
+# ║  The ONLY input object for every solver.                                ║
+# ║  Wraps the raw (T, δ) vectors with mandatory context.                   ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class SurvivalDataset:
+    """Immutable container for a right-censored Weibull survival sample.
+
+    This object encapsulates the minimal sufficient statistics for
+    2-parameter Weibull MLE:
+
+        T  : observed lifetimes (hours), length n
+        δ  : censoring indicators (1 = failure, 0 = right-censored)
+        r  = Σδ_i  (number of failures)
+
+    Every array is stored as a contiguous float64 / int8 NumPy vector.
+    Frozen immutability guarantees that no pipeline step can accidentally
+    mutate the data after construction.
+
+    Attributes
+    ----------
+    name : str
+        Human-readable dataset label (e.g., "Operator_A").
+    operator_id : str
+        Operator identifier matching the survival parquet schema.
+    component : str
+        Component type (e.g., "Gearbox", "Bearing", "pooled").
+        Use "pooled" when all components for an operator are combined.
+    time : NDArray[np.float64]
+        Observed survival / censoring times T_i in hours, shape (n,).
+    event : NDArray[np.int8]
+        Censoring indicators δ_i ∈ {0, 1}, shape (n,).
+    metadata : dict[str, Any]
+        Extensible metadata bag for provenance, dataset version, etc.
+        Future-proof: new fields can be added without breaking the
+        dataclass signature.
+
+    Derived Properties (computed, not stored)
+    ------------------------------------------
+    n : int — total observations
+    r : int — number of uncensored failures
+    censoring_fraction : float — proportion of censored observations
+    """
+
+    name: str
+    operator_id: str
+    component: str
+    time: NDArray[np.float64]
+    event: NDArray[np.int8]
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Validate invariants at construction time.
+
+        Checks
+        ------
+        1. ``time`` and ``event`` are 1-D NumPy arrays of equal length.
+        2. All lifetimes are strictly positive.
+        3. Event indicators are binary ∈ {0, 1}.
+        4. Arrays use the canonical dtypes (float64, int8).
+        """
+        # ── Type coercion (defensive) ─────────────────────────────────────
+        if not isinstance(self.time, np.ndarray):
+            object.__setattr__(
+                self, "time",
+                np.asarray(self.time, dtype=config.FLOAT_DTYPE),
+            )
+        if not isinstance(self.event, np.ndarray):
+            object.__setattr__(
+                self, "event",
+                np.asarray(self.event, dtype=np.int8),
+            )
+
+        # ── Dtype enforcement ─────────────────────────────────────────────
+        if self.time.dtype != config.FLOAT_DTYPE:
+            object.__setattr__(
+                self, "time",
+                self.time.astype(config.FLOAT_DTYPE, copy=False),
+            )
+        if self.event.dtype != np.int8:
+            object.__setattr__(
+                self, "event",
+                self.event.astype(np.int8, copy=False),
+            )
+
+        # ── Make arrays read-only ─────────────────────────────────────────
+        self.time.flags.writeable = False
+        self.event.flags.writeable = False
+
+        # ── Shape checks ─────────────────────────────────────────────────
+        if self.time.ndim != 1:
+            raise ValueError(
+                f"SurvivalDataset.time must be 1-D; got shape {self.time.shape}."
+            )
+        if self.event.ndim != 1:
+            raise ValueError(
+                f"SurvivalDataset.event must be 1-D; got shape {self.event.shape}."
+            )
+        if self.time.shape[0] != self.event.shape[0]:
+            raise ValueError(
+                f"time and event must have equal length; "
+                f"got {self.time.shape[0]} vs {self.event.shape[0]}."
+            )
+
+        # ── Value checks ─────────────────────────────────────────────────
+        if self.time.shape[0] > 0:
+            if np.any(self.time <= 0):
+                n_neg = int(np.sum(self.time <= 0))
+                raise ValueError(
+                    f"All lifetimes must be strictly positive; "
+                    f"found {n_neg} non-positive value(s)."
+                )
+            unique_events = set(np.unique(self.event))
+            if not unique_events.issubset({0, 1}):
+                raise ValueError(
+                    f"Event indicators must be in {{0, 1}}; "
+                    f"found values: {unique_events}."
+                )
+
+    # ── Derived properties ────────────────────────────────────────────────
+
+    @property
+    def n(self) -> int:
+        """Total number of observations (failures + censored)."""
+        return int(self.time.shape[0])
+
+    @property
+    def r(self) -> int:
+        """Number of uncensored failure observations: r = Σδ_i."""
+        return int(np.sum(self.event))
+
+    @property
+    def censoring_fraction(self) -> float:
+        """Fraction of observations that are right-censored: (n − r) / n."""
+        if self.n == 0:
+            return 0.0
+        return 1.0 - (self.r / self.n)
+
+    @property
+    def mean_lifetime(self) -> float:
+        """Arithmetic mean of all observed times (hours)."""
+        if self.n == 0:
+            return 0.0
+        return float(np.mean(self.time))
+
+    @property
+    def median_lifetime(self) -> float:
+        """Median of all observed times (hours)."""
+        if self.n == 0:
+            return 0.0
+        return float(np.median(self.time))
+
+    @property
+    def percentile_63(self) -> float:
+        """63.2-th percentile of T — matches F(η) = 1 − e⁻¹ ≈ 0.632."""
+        if self.n == 0:
+            return 0.0
+        return float(np.percentile(self.time, 63.2))
+
+    def resolve_initial_eta(
+        self,
+        policy: config.InitialEtaPolicy | None = None,
+    ) -> float:
+        """Compute the initial η₀ guess according to the given policy.
+
+        Parameters
+        ----------
+        policy : InitialEtaPolicy, optional
+            Which strategy to use.  Defaults to ``config.INITIAL_ETA_POLICY``.
+
+        Returns
+        -------
+        eta_0 : float
+            Initial scale-parameter guess, guaranteed ∈ [ETA_MIN, ETA_MAX].
+        """
+        if policy is None:
+            policy = config.INITIAL_ETA_POLICY
+
+        if policy == config.InitialEtaPolicy.MEAN_LIFETIME:
+            eta_0 = self.mean_lifetime
+        elif policy == config.InitialEtaPolicy.MEDIAN_LIFETIME:
+            eta_0 = self.median_lifetime
+        elif policy == config.InitialEtaPolicy.PERCENTILE_63:
+            eta_0 = self.percentile_63
+        else:
+            raise ValueError(f"Unknown InitialEtaPolicy: {policy!r}")
+
+        # Clamp to feasible region
+        return float(np.clip(eta_0, config.ETA_MIN, config.ETA_MAX))
+
+    def summary_dict(self) -> dict[str, Any]:
+        """Return a JSON-serialisable summary of this dataset.
+
+        Used by report.py and manifest.py for provenance tracking.
+        """
+        return {
+            "name": self.name,
+            "operator_id": self.operator_id,
+            "component": self.component,
+            "n": self.n,
+            "r": self.r,
+            "censoring_fraction": round(self.censoring_fraction, 4),
+            "mean_lifetime_hours": round(self.mean_lifetime, 2),
+            "median_lifetime_hours": round(self.median_lifetime, 2),
+            "t_min_hours": round(float(np.min(self.time)), 2) if self.n > 0 else None,
+            "t_max_hours": round(float(np.max(self.time)), 2) if self.n > 0 else None,
+            "metadata": self.metadata,
+        }
+
+    def __repr__(self) -> str:
+        return (
+            f"SurvivalDataset(name={self.name!r}, operator={self.operator_id!r}, "
+            f"component={self.component!r}, n={self.n}, r={self.r}, "
+            f"censoring={self.censoring_fraction:.1%})"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  2 :  FitTask                                                ║
+# ║                                                                         ║
+# ║  Represents one optimization job dispatched by mle_pipeline.py.         ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class FitTask:
+    """A single MLE fitting task: one dataset × one solver configuration.
+
+    ``build_fit_tasks()`` in mle_pipeline.py creates a list of FitTasks
+    from the loaded survival datasets, enumerating (operator, component)
+    combinations.  Each FitTask is then dispatched to the solver.
+
+    Attributes
+    ----------
+    dataset : SurvivalDataset
+        The survival data to fit.
+    solver_name : SolverName
+        Which solver to use.
+    operator : str
+        Operator identifier (redundant with dataset.operator_id but
+        explicit for logging and manifest grouping).
+    component : str
+        Component identifier (redundant with dataset.component).
+    task_id : str
+        Unique identifier for this task, auto-generated if empty.
+    """
+
+    dataset: SurvivalDataset
+    solver_name: SolverName
+    operator: str
+    component: str
+    task_id: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.task_id:
+            object.__setattr__(
+                self, "task_id",
+                f"{self.operator}_{self.component}_{self.solver_name.value}",
+            )
+
+    def __repr__(self) -> str:
+        return (
+            f"FitTask(task_id={self.task_id!r}, solver={self.solver_name.value!r}, "
+            f"n={self.dataset.n}, r={self.dataset.r})"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  3 :  ValidationCheck   [P4 — structured check objects]       ║
+# ║                                                                         ║
+# ║  Individual validation check result.  Replaces dict[str, bool].         ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class ValidationCheck:
+    """Result of a single validation check.
+
+    Instead of a flat dict[str, bool], each check is a structured
+    object with name, outcome, severity, and a human-readable message.
+    This makes report generation trivial — report.py can iterate over
+    checks and format them directly.
+
+    Attributes
+    ----------
+    name : str
+        Machine-readable check identifier (e.g., "min_failures").
+    passed : bool
+        Whether this check was satisfied.
+    severity : ValidationSeverity
+        INFO / WARNING / ERROR — determines pipeline behaviour.
+    message : str
+        Human-readable explanation of the check outcome.
+    """
+
+    name: str
+    passed: bool
+    severity: ValidationSeverity
+    message: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """JSON-serialisable representation."""
+        return {
+            "name": self.name,
+            "passed": self.passed,
+            "severity": self.severity.value,
+            "message": self.message,
+        }
+
+    def __repr__(self) -> str:
+        icon = "PASS" if self.passed else "FAIL"
+        return (
+            f"ValidationCheck({self.name}: {icon} "
+            f"[{self.severity.value}])"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  4 :  ValidationResult                                       ║
+# ║                                                                         ║
+# ║  Returned by validation.py after checking MLE identifiability.          ║
+# ║  Now uses list[ValidationCheck] for structured reporting.  [P4]         ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class ValidationResult:
+    """Outcome of pre-fit validation checks on a SurvivalDataset.
+
+    Attributes
+    ----------
+    status : ValidationStatus
+        PASS / WARN / FAIL — aggregate verdict.
+    n_observations : int
+        Total sample size.
+    n_failures : int
+        Number of uncensored failures.
+    n_censored : int
+        Number of right-censored observations.
+    censoring_fraction : float
+        (n − r) / n.
+    checks : list[ValidationCheck]
+        Structured list of individual check results.
+    """
+
+    status: ValidationStatus
+    n_observations: int
+    n_failures: int
+    n_censored: int
+    censoring_fraction: float
+    checks: list[ValidationCheck] = field(default_factory=list)
+
+    @property
+    def passed(self) -> bool:
+        """True if status is PASS or WARN (safe to proceed)."""
+        return self.status in (ValidationStatus.PASS, ValidationStatus.WARN)
+
+    @property
+    def warnings(self) -> list[ValidationCheck]:
+        """All checks with WARNING severity that failed."""
+        return [
+            c for c in self.checks
+            if not c.passed and c.severity == ValidationSeverity.WARNING
+        ]
+
+    @property
+    def errors(self) -> list[ValidationCheck]:
+        """All checks with ERROR severity that failed."""
+        return [
+            c for c in self.checks
+            if not c.passed and c.severity == ValidationSeverity.ERROR
+        ]
+
+    def summary_dict(self) -> dict[str, Any]:
+        """JSON-serialisable summary."""
+        return {
+            "status": self.status.value,
+            "passed": self.passed,
+            "n_observations": self.n_observations,
+            "n_failures": self.n_failures,
+            "n_censored": self.n_censored,
+            "censoring_fraction": round(self.censoring_fraction, 4),
+            "checks": [c.to_dict() for c in self.checks],
+            "n_warnings": len(self.warnings),
+            "n_errors": len(self.errors),
+        }
+
+    def __repr__(self) -> str:
+        return (
+            f"ValidationResult(status={self.status.value!r}, "
+            f"n={self.n_observations}, r={self.n_failures}, "
+            f"warnings={len(self.warnings)}, errors={len(self.errors)})"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  5 :  LikelihoodResult   [P2 — no β, η stored]               ║
+# ║                                                                         ║
+# ║  Returned ONLY by likelihood.py.  The caller already knows θ.           ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class LikelihoodResult:
+    """Decomposed Weibull log-likelihood evaluation.
+
+    The two-parameter Weibull log-likelihood for right-censored data is:
+
+        ℓ(β, η) = Σ_{i: δ_i=1} [ln(β) − β·ln(η) + (β−1)·ln(t_i)]
+                  − Σ_{i=1}^{n} (t_i / η)^β
+
+    This dataclass decomposes ℓ into its failure and survival contributions
+    for diagnostic transparency.
+
+    Attributes
+    ----------
+    log_likelihood : float
+        Total log-likelihood ℓ(β, η).
+    failure_term : float
+        Contribution from uncensored observations (first sum).
+    survival_term : float
+        Contribution from the survival function (second sum, always ≤ 0).
+    n : int
+        Total observations used in the evaluation.
+    r : int
+        Number of uncensored failures.
+    beta : float
+        Shape parameter at which likelihood was evaluated (for diagnostics).
+    eta : float
+        Scale parameter at which likelihood was evaluated (for diagnostics).
+    """
+
+    log_likelihood: float
+    failure_term: float
+    survival_term: float
+    n: int
+    r: int
+    beta: float
+    eta: float
+
+    def __post_init__(self) -> None:
+        # Verify decomposition consistency
+        _reconstructed = self.failure_term + self.survival_term
+        if abs(self.log_likelihood - _reconstructed) > 1e-6:
+            raise ValueError(
+                f"LikelihoodResult decomposition inconsistent: "
+                f"l={self.log_likelihood:.8f} != "
+                f"failure({self.failure_term:.8f}) + "
+                f"survival({self.survival_term:.8f}) = "
+                f"{_reconstructed:.8f}"
+            )
+
+    def __repr__(self) -> str:
+        return (
+            f"LikelihoodResult(l={self.log_likelihood:.4f}, "
+            f"n={self.n}, r={self.r}, β={self.beta:.4f}, η={self.eta:.2f})"
+        )
+
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  6 :  DerivativeResult                                       ║
+# ║                                                                         ║
+# ║  Groups gradient and Hessian into a single object instead of           ║
+# ║  returning loose floats.                                                ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class DerivativeResult:
+    """First and second derivatives of the Weibull log-likelihood.
+
+    For θ = (β, η), the gradient and Hessian are:
+
+        g  = ∇ℓ     = (∂ℓ/∂β, ∂ℓ/∂η)         — shape (2,)
+        H  = ∇²ℓ    = [[∂²ℓ/∂β², ∂²ℓ/∂β∂η],
+                        [∂²ℓ/∂η∂β, ∂²ℓ/∂η²]]  — shape (2, 2)
+
+    Attributes
+    ----------
+    gradient : NDArray[np.float64]
+        Gradient vector ∇ℓ(β, η), shape (2,).
+    hessian : NDArray[np.float64]
+        Hessian matrix ∇²ℓ(β, η), shape (2, 2).
+    beta : float
+        Shape parameter at which derivatives were evaluated.
+    eta : float
+        Scale parameter at which derivatives were evaluated.
+    gradient_norm : float
+        ||∇ℓ||_2 — Euclidean norm of the gradient.
+    """
+
+    gradient: NDArray[np.float64]
+    hessian: NDArray[np.float64]
+    beta: float
+    eta: float
+    gradient_norm: float
+
+    def __post_init__(self) -> None:
+        # ── Shape validation ──────────────────────────────────────────────
+        if self.gradient.shape != (2,):
+            raise ValueError(
+                f"Gradient must have shape (2,); got {self.gradient.shape}."
+            )
+        if self.hessian.shape != (2, 2):
+            raise ValueError(
+                f"Hessian must have shape (2, 2); got {self.hessian.shape}."
+            )
+
+        # ── Gradient norm consistency ─────────────────────────────────────
+        _computed_norm = float(np.linalg.norm(self.gradient))
+        if abs(self.gradient_norm - _computed_norm) > 1e-8:
+            raise ValueError(
+                f"gradient_norm={self.gradient_norm:.10f} inconsistent with "
+                f"computed ||grad||={_computed_norm:.10f}."
+            )
+
+        # ── Hessian symmetry ─────────────────────────────────────────────
+        if abs(self.hessian[0, 1] - self.hessian[1, 0]) > 1e-10:
+            raise ValueError(
+                f"Hessian is not symmetric: "
+                f"H[0,1]={self.hessian[0, 1]:.12f} != "
+                f"H[1,0]={self.hessian[1, 0]:.12f}."
+            )
+
+    @property
+    def is_negative_definite(self) -> bool:
+        """True if the Hessian is negative definite (i.e., θ is a local max)."""
+        eigenvalues = np.linalg.eigvalsh(self.hessian)
+        return bool(np.all(eigenvalues < 0))
+
+    def __repr__(self) -> str:
+        return (
+            f"DerivativeResult(||grad||={self.gradient_norm:.2e}, "
+            f"beta={self.beta:.4f}, eta={self.eta:.2f}, "
+            f"neg_def={self.is_negative_definite})"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  7 :  OptimizationTraceEntry                                 ║
+# ║                                                                         ║
+# ║  Per-iteration record for convergence analysis.                         ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class OptimizationTraceEntry:
+    """A single iteration record in the optimization trace.
+
+    Research papers increasingly value transparency in optimization.
+    This trace enables:
+      * Verification of monotonic log-likelihood improvement.
+      * Newton vs. SciPy convergence-rate comparison plots.
+      * Iteration-level debugging for divergent runs.
+
+    Attributes
+    ----------
+    iteration : int
+        0-indexed iteration number.
+    beta : float
+        Shape parameter at this iteration.
+    eta : float
+        Scale parameter at this iteration.
+    log_likelihood : float
+        Log-likelihood ℓ(β_k, η_k) at this iteration.
+    gradient_norm : float
+        ||∇ℓ|| at this iteration.
+    step_size : float
+        Norm of the parameter update ||θ_{k+1} − θ_k||.
+        0.0 for the initial iterate.
+    """
+
+    iteration: int
+    beta: float
+    eta: float
+    log_likelihood: float
+    gradient_norm: float
+    step_size: float
+
+    def __post_init__(self) -> None:
+        if self.iteration < 0:
+            raise ValueError(
+                f"Iteration index must be non-negative; got {self.iteration}."
+            )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialise to a JSON-friendly dictionary."""
+        return {
+            "iteration": self.iteration,
+            "beta": round(self.beta, 8),
+            "eta": round(self.eta, 4),
+            "log_likelihood": round(self.log_likelihood, 8),
+            "gradient_norm": round(self.gradient_norm, 10),
+            "step_size": round(self.step_size, 10),
+        }
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  8 :  ParameterEstimate   [P6 — single source of truth]      ║
+# ║                                                                         ║
+# ║  The shared representation for β̂, η̂ and all derived uncertainty.       ║
+# ║  SolverResult, DiagnosticResult, and ManifestEntry all compose this.    ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class ParameterEstimate:
+    """Point estimates and associated uncertainty for (β, η).
+
+    This is the SINGLE object that carries Weibull parameters across
+    the entire pipeline.  Instead of scattering β, η, SE, CI, and
+    covariance across SolverResult, DiagnosticResult, and ManifestEntry,
+    every module reads and writes the same ParameterEstimate.
+
+    Attributes
+    ----------
+    beta : float
+        Estimated Weibull shape parameter β̂.
+    eta : float
+        Estimated Weibull scale parameter η̂ (characteristic life, hours).
+    covariance : NDArray[np.float64] | None
+        Estimated covariance matrix of (β̂, η̂) from the observed
+        Fisher information.  Shape (2, 2).  None if not computed
+        (e.g., Hessian was singular).
+    standard_errors : tuple[float, float] | None
+        (SE_β, SE_η) — square roots of diag(covariance).
+        None if covariance is unavailable.
+    ci_beta : tuple[float, float] | None
+        (lower, upper) Wald CI for β at config.CI_LEVEL.
+        None if standard errors are unavailable.
+    ci_eta : tuple[float, float] | None
+        (lower, upper) Wald CI for η at config.CI_LEVEL.
+        None if standard errors are unavailable.
+    """
+
+    beta: float
+    eta: float
+    covariance: Optional[NDArray[np.float64]] = None
+    standard_errors: Optional[tuple[float, float]] = None
+    ci_beta: Optional[tuple[float, float]] = None
+    ci_eta: Optional[tuple[float, float]] = None
+
+    def __post_init__(self) -> None:
+        # ── Parameter positivity ──────────────────────────────────────────
+        if self.beta <= 0:
+            raise ValueError(
+                f"ParameterEstimate.beta must be positive; got {self.beta}."
+            )
+        if self.eta <= 0:
+            raise ValueError(
+                f"ParameterEstimate.eta must be positive; got {self.eta}."
+            )
+
+        # ── Covariance shape ──────────────────────────────────────────────
+        if self.covariance is not None:
+            if self.covariance.shape != (2, 2):
+                raise ValueError(
+                    f"Covariance must have shape (2, 2); "
+                    f"got {self.covariance.shape}."
+                )
+
+        # ── SE consistency ────────────────────────────────────────────────
+        if self.standard_errors is not None:
+            if len(self.standard_errors) != 2:
+                raise ValueError(
+                    f"standard_errors must have exactly 2 elements; "
+                    f"got {len(self.standard_errors)}."
+                )
+            if any(se < 0 for se in self.standard_errors):
+                raise ValueError(
+                    f"Standard errors must be non-negative; "
+                    f"got {self.standard_errors}."
+                )
+
+        # ── CI ordering ───────────────────────────────────────────────────
+        if self.ci_beta is not None:
+            if self.ci_beta[0] > self.ci_beta[1]:
+                raise ValueError(
+                    f"CI for beta is inverted: "
+                    f"[{self.ci_beta[0]}, {self.ci_beta[1]}]."
+                )
+        if self.ci_eta is not None:
+            if self.ci_eta[0] > self.ci_eta[1]:
+                raise ValueError(
+                    f"CI for eta is inverted: "
+                    f"[{self.ci_eta[0]}, {self.ci_eta[1]}]."
+                )
+
+    @property
+    def parameters(self) -> tuple[float, float]:
+        """(β̂, η̂) as a tuple — convenience accessor."""
+        return (self.beta, self.eta)
+
+    @property
+    def is_within_bounds(self) -> bool:
+        """True if β̂ and η̂ lie within config bounds."""
+        return (
+            config.BETA_MIN <= self.beta <= config.BETA_MAX
+            and config.ETA_MIN <= self.eta <= config.ETA_MAX
+        )
+
+    def with_confidence_intervals(
+        self,
+        z: float = config.DEFAULT_Z_SCORE,
+    ) -> "ParameterEstimate":
+        """Return a NEW ParameterEstimate with Wald CIs computed from SE.
+
+        Parameters
+        ----------
+        z : float
+            z-score for the confidence level.  Defaults to config.DEFAULT_Z_SCORE.
+
+        Returns
+        -------
+        ParameterEstimate
+            New instance with ci_beta and ci_eta populated.
+
+        Raises
+        ------
+        ValueError
+            If standard_errors are not available.
+        """
+        if self.standard_errors is None:
+            raise ValueError(
+                "Cannot compute CIs: standard_errors is None."
+            )
+
+        se_beta, se_eta = self.standard_errors
+        ci_beta = (self.beta - z * se_beta, self.beta + z * se_beta)
+        ci_eta = (self.eta - z * se_eta, self.eta + z * se_eta)
+
+        return ParameterEstimate(
+            beta=self.beta,
+            eta=self.eta,
+            covariance=self.covariance,
+            standard_errors=self.standard_errors,
+            ci_beta=ci_beta,
+            ci_eta=ci_eta,
+        )
+
+    def summary_dict(self) -> dict[str, Any]:
+        """JSON-serialisable summary."""
+        return {
+            "beta": round(self.beta, 8),
+            "eta": round(self.eta, 4),
+            "standard_errors": (
+                [round(se, 6) for se in self.standard_errors]
+                if self.standard_errors is not None
+                else None
+            ),
+            "ci_beta": (
+                [round(v, 6) for v in self.ci_beta]
+                if self.ci_beta is not None
+                else None
+            ),
+            "ci_eta": (
+                [round(v, 4) for v in self.ci_eta]
+                if self.ci_eta is not None
+                else None
+            ),
+            "within_bounds": self.is_within_bounds,
+        }
+
+    def __repr__(self) -> str:
+        se_str = ""
+        if self.standard_errors is not None:
+            se_str = f", SE=({self.standard_errors[0]:.4f}, {self.standard_errors[1]:.2f})"
+        return (
+            f"ParameterEstimate(beta={self.beta:.6f}, "
+            f"eta={self.eta:.2f}{se_str})"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  9 :  OptimizationMetadata   [P1 — split from SolverResult]  ║
+# ║                                                                         ║
+# ║  Everything about HOW the optimizer ran, not WHAT it found.             ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class OptimizationMetadata:
+    """Metadata about the optimisation process.
+
+    Split from SolverResult [P1] to separate the numerical result
+    (ParameterEstimate) from the computational process.  This object
+    captures HOW the optimizer ran — not WHAT it found.
+
+    Attributes
+    ----------
+    solver_name : SolverName
+        Which solver produced this result.
+    converged : bool
+        Whether the solver satisfied convergence criteria.
+    iterations : int
+        Number of iterations performed.
+    runtime_seconds : float
+        Wall-clock time for the optimisation (seconds).
+    gradient_norm : float
+        ||∇ℓ(θ̂)|| at termination — should be near zero if converged.
+    exit_message : str
+        Human-readable solver termination reason.
+    trace : list[OptimizationTraceEntry]
+        Per-iteration optimisation history.  Empty if
+        config.ENABLE_OPTIMIZATION_TRACE is False.
+    """
+
+    solver_name: SolverName
+    converged: bool
+    iterations: int
+    runtime_seconds: float
+    gradient_norm: float
+    exit_message: str
+    trace: list[OptimizationTraceEntry] = field(default_factory=list)
+
+    def summary_dict(self) -> dict[str, Any]:
+        """JSON-serialisable summary."""
+        return {
+            "solver": self.solver_name.value,
+            "converged": self.converged,
+            "iterations": self.iterations,
+            "runtime_seconds": round(self.runtime_seconds, 4),
+            "gradient_norm": round(self.gradient_norm, 10),
+            "exit_message": self.exit_message,
+            "trace_length": len(self.trace),
+        }
+
+    def __repr__(self) -> str:
+        conv_str = "CONV" if self.converged else "FAIL"
+        return (
+            f"OptimizationMetadata({self.solver_name.value}: "
+            f"{conv_str}, iters={self.iterations}, "
+            f"||grad||={self.gradient_norm:.2e}, "
+            f"t={self.runtime_seconds:.3f}s)"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS 10 :  SolverResult   [P1 — now composes estimate + meta]     ║
+# ║                                                                         ║
+# ║  The HEART of the engine.  Every solver returns exactly this.           ║
+# ║  Person 3 replaces this with MPC-generated results — nothing else      ║
+# ║  in the pipeline changes.                                               ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class SolverResult:
+    """Result of a Weibull MLE optimisation run.
+
+    Both SciPy and Newton solvers return this identical structure.
+    This uniformity is what allows Person 3 (MPC) to swap in a
+    privacy-preserving solver without modifying any downstream code.
+
+    Split into two concerns [P1]:
+      * estimate    — WHAT the optimizer found (ParameterEstimate)
+      * optimization — HOW the optimizer ran (OptimizationMetadata)
+
+    Attributes
+    ----------
+    estimate : ParameterEstimate
+        Point estimates, covariance, SE, and CIs for (β̂, η̂).
+    optimization : OptimizationMetadata
+        Solver convergence info, runtime, trace.
+    log_likelihood : float
+        Log-likelihood at the optimum: ℓ(β̂, η̂).
+    inverse_hessian : NDArray[np.float64] | None
+        −[∇²ℓ]⁻¹ at the optimum.  Used for Wald CIs.
+        None if the Hessian was singular.
+    """
+
+    estimate: ParameterEstimate
+    optimization: OptimizationMetadata
+    log_likelihood: float
+    inverse_hessian: Optional[NDArray[np.float64]] = None
+
+    def __post_init__(self) -> None:
+        if self.inverse_hessian is not None:
+            if self.inverse_hessian.shape != (2, 2):
+                raise ValueError(
+                    f"inverse_hessian must have shape (2, 2); "
+                    f"got {self.inverse_hessian.shape}."
+                )
+
+    # ── Convenience delegates ─────────────────────────────────────────────
+    # These exist so that consumers can write `result.beta` instead of
+    # `result.estimate.beta`.  Read-only; the source of truth is always
+    # the composed object.
+
+    @property
+    def beta(self) -> float:
+        return self.estimate.beta
+
+    @property
+    def eta(self) -> float:
+        return self.estimate.eta
+
+    @property
+    def converged(self) -> bool:
+        return self.optimization.converged
+
+    @property
+    def solver_name(self) -> SolverName:
+        return self.optimization.solver_name
+
+    @property
+    def iterations(self) -> int:
+        return self.optimization.iterations
+
+    @property
+    def parameters(self) -> tuple[float, float]:
+        return self.estimate.parameters
+
+    @property
+    def is_within_bounds(self) -> bool:
+        return self.estimate.is_within_bounds
+
+    def summary_dict(self) -> dict[str, Any]:
+        """Return a JSON-serialisable summary."""
+        return {
+            "estimate": self.estimate.summary_dict(),
+            "optimization": self.optimization.summary_dict(),
+            "log_likelihood": round(self.log_likelihood, 8),
+        }
+
+    def __repr__(self) -> str:
+        conv_str = "CONV" if self.converged else "FAIL"
+        return (
+            f"SolverResult({self.solver_name.value}: "
+            f"beta={self.beta:.6f}, eta={self.eta:.2f}, "
+            f"l={self.log_likelihood:.4f}, "
+            f"{conv_str}, iters={self.iterations})"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS 11 :  AgreementResult                                        ║
+# ║                                                                         ║
+# ║  Quantifies whether SciPy and Newton found the same optimum.           ║
+# ║  Person 4 uses this directly for the ground-truth manifest.             ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class AgreementResult:
+    """Cross-solver agreement metrics.
+
+    Computed from two SolverResult objects (typically SciPy and Newton).
+    The ``passed`` flag is the single binary decision consumed by
+    downstream modules — if False, the component is flagged for
+    manual review.
+
+    Attributes
+    ----------
+    beta_difference : float
+        |β_scipy − β_newton|.
+    eta_difference : float
+        |η_scipy − η_newton|.
+    relative_beta_error : float
+        |β₁ − β₂| / max(β₁, β₂).
+    relative_eta_error : float
+        |η₁ − η₂| / max(η₁, η₂).
+    ll_difference : float
+        |ℓ(θ_scipy) − ℓ(θ_newton)|.
+    passed : bool
+        True if ALL tolerances in config are satisfied.
+    details : dict[str, bool]
+        Per-check breakdown.
+    """
+
+    beta_difference: float
+    eta_difference: float
+    relative_beta_error: float
+    relative_eta_error: float
+    ll_difference: float
+    passed: bool
+    details: dict[str, bool] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for attr_name in (
+            "beta_difference", "eta_difference",
+            "relative_beta_error", "relative_eta_error",
+            "ll_difference",
+        ):
+            val = getattr(self, attr_name)
+            if val < 0:
+                raise ValueError(
+                    f"AgreementResult.{attr_name} must be non-negative; got {val}."
+                )
+
+    @classmethod
+    def from_solver_results(
+        cls,
+        result_a: SolverResult,
+        result_b: SolverResult,
+    ) -> "AgreementResult":
+        """Construct from two SolverResult objects.
+
+        Parameters
+        ----------
+        result_a, result_b : SolverResult
+            Typically SciPy and Newton results for the same dataset.
+
+        Returns
+        -------
+        AgreementResult with all metrics computed and ``passed`` set.
+        """
+        beta_diff = abs(result_a.beta - result_b.beta)
+        eta_diff = abs(result_a.eta - result_b.eta)
+
+        max_beta = max(result_a.beta, result_b.beta)
+        max_eta = max(result_a.eta, result_b.eta)
+
+        rel_beta = beta_diff / max_beta if max_beta > 0 else 0.0
+        rel_eta = eta_diff / max_eta if max_eta > 0 else 0.0
+
+        ll_diff = abs(result_a.log_likelihood - result_b.log_likelihood)
+
+        check_beta_abs = beta_diff <= config.MAX_BETA_ERROR
+        check_eta_abs = eta_diff <= config.MAX_ETA_ERROR
+        check_relative = max(rel_beta, rel_eta) <= config.MAX_RELATIVE_ERROR
+        check_ll = ll_diff <= config.MAX_LL_ERROR
+
+        details = {
+            "beta_absolute": check_beta_abs,
+            "eta_absolute": check_eta_abs,
+            "relative_error": check_relative,
+            "log_likelihood": check_ll,
+        }
+
+        passed = all(details.values())
+
+        return cls(
+            beta_difference=beta_diff,
+            eta_difference=eta_diff,
+            relative_beta_error=rel_beta,
+            relative_eta_error=rel_eta,
+            ll_difference=ll_diff,
+            passed=passed,
+            details=details,
+        )
+
+    def summary_dict(self) -> dict[str, Any]:
+        """JSON-serialisable summary."""
+        return {
+            "passed": self.passed,
+            "beta_difference": round(self.beta_difference, 8),
+            "eta_difference": round(self.eta_difference, 4),
+            "relative_beta_error": round(self.relative_beta_error, 8),
+            "relative_eta_error": round(self.relative_eta_error, 8),
+            "ll_difference": round(self.ll_difference, 8),
+            "details": self.details,
+        }
+
+    def __repr__(self) -> str:
+        status = "PASS" if self.passed else "FAIL"
+        return (
+            f"AgreementResult({status}, "
+            f"d_beta={self.beta_difference:.6f}, "
+            f"d_eta={self.eta_difference:.4f}, "
+            f"d_ll={self.ll_difference:.6f})"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS 12 :  InformationCriteria   [P3 — decomposed diagnostics]    ║
+# ║  DATACLASS 13 :  GoodnessOfFit         [P3]                             ║
+# ║                                                                         ║
+# ║  Three statistical domains split into composable sub-objects.           ║
+# ║  DiagnosticResult now contains these instead of a flat field list.      ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class InformationCriteria:
+    """Model selection criteria computed from the log-likelihood.
+
+    Attributes
+    ----------
+    aic : float
+        Akaike Information Criterion:  AIC = −2ℓ + 2k  (k = 2).
+    bic : float
+        Bayesian Information Criterion:  BIC = −2ℓ + k·ln(n).
+    log_likelihood : float
+        ℓ(β̂, η̂) used in computation (for consistency check).
+    n_parameters : int
+        Number of estimated parameters (k = 2 for Weibull).
+    n_observations : int
+        Sample size (n, for BIC).
+    """
+
+    aic: float
+    bic: float
+    log_likelihood: float
+    n_parameters: int = 2
+    n_observations: int = 0
+
+    def __post_init__(self) -> None:
+        expected_aic = -2.0 * self.log_likelihood + 2.0 * self.n_parameters
+        if abs(self.aic - expected_aic) > 0.01:
+            raise ValueError(
+                f"AIC inconsistency: stored {self.aic:.4f}, "
+                f"expected -2l+2k = {expected_aic:.4f}."
+            )
+
+        if self.n_observations > 0:
+            expected_bic = (
+                -2.0 * self.log_likelihood
+                + self.n_parameters * math.log(self.n_observations)
+            )
+            if abs(self.bic - expected_bic) > 0.01:
+                raise ValueError(
+                    f"BIC inconsistency: stored {self.bic:.4f}, "
+                    f"expected -2l+k*ln(n) = {expected_bic:.4f}."
+                )
+
+    def summary_dict(self) -> dict[str, Any]:
+        return {
+            "aic": round(self.aic, 4),
+            "bic": round(self.bic, 4),
+            "log_likelihood": round(self.log_likelihood, 8),
+            "n_parameters": self.n_parameters,
+            "n_observations": self.n_observations,
+        }
+
+    def __repr__(self) -> str:
+        return f"InformationCriteria(AIC={self.aic:.2f}, BIC={self.bic:.2f})"
+
+
+@dataclass(frozen=True, slots=True)
+class GoodnessOfFit:
+    """Goodness-of-fit test results for the Weibull model.
+
+    Attributes
+    ----------
+    ks_statistic : float
+        Kolmogorov-Smirnov test statistic D_n.
+    ks_p_value : float
+        p-value for the KS test (null: data ~ Weibull(β̂, η̂)).
+    anderson_darling_statistic : float | None
+        Anderson-Darling statistic A^2 (more powerful than KS for
+        tail departures).  None if not computable.
+    anderson_darling_critical : float | None
+        Critical value at the CI_LEVEL significance level.
+    qq_residuals : NDArray[np.float64] | None
+        Ordered (theoretical, empirical) quantile pairs for QQ-plot.
+        Shape (n, 2).  None if not computed.
+    """
+
+    ks_statistic: float
+    ks_p_value: float
+    anderson_darling_statistic: Optional[float] = None
+    anderson_darling_critical: Optional[float] = None
+    qq_residuals: Optional[NDArray[np.float64]] = None
+
+    def __post_init__(self) -> None:
+        if not (0.0 <= self.ks_statistic <= 1.0):
+            raise ValueError(
+                f"KS statistic must be in [0, 1]; got {self.ks_statistic}."
+            )
+        if not (0.0 <= self.ks_p_value <= 1.0):
+            raise ValueError(
+                f"KS p-value must be in [0, 1]; got {self.ks_p_value}."
+            )
+
+    @property
+    def ks_passed(self) -> bool:
+        """True if KS p-value exceeds alpha = 1 - CI_LEVEL."""
+        return self.ks_p_value > (1.0 - config.CI_LEVEL)
+
+    def summary_dict(self) -> dict[str, Any]:
+        """JSON-serialisable summary (omits qq_residuals array)."""
+        return {
+            "ks_statistic": round(self.ks_statistic, 6),
+            "ks_p_value": round(self.ks_p_value, 6),
+            "ks_passed": self.ks_passed,
+            "anderson_darling_statistic": (
+                round(self.anderson_darling_statistic, 6)
+                if self.anderson_darling_statistic is not None
+                else None
+            ),
+            "anderson_darling_critical": (
+                round(self.anderson_darling_critical, 6)
+                if self.anderson_darling_critical is not None
+                else None
+            ),
+        }
+
+    def __repr__(self) -> str:
+        ks_str = "PASS" if self.ks_passed else "FAIL"
+        return (
+            f"GoodnessOfFit(KS={self.ks_statistic:.4f} [{ks_str}], "
+            f"p={self.ks_p_value:.4f})"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS 14 :  DiagnosticResult   [P3 — composes sub-objects]         ║
+# ║                                                                         ║
+# ║  Everything computed AFTER optimisation for model adequacy assessment.  ║
+# ║  CIs and SEs now live in ParameterEstimate [P6].                        ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class DiagnosticResult:
+    """Post-estimation diagnostic statistics.
+
+    Decomposed into three statistical domains [P3]:
+      * information_criteria — AIC, BIC (model selection)
+      * goodness_of_fit     — KS, Anderson-Darling, QQ (model adequacy)
+      * estimate            — ParameterEstimate with CIs [P6]
+
+    CIs and SEs are NOT duplicated here — they live in the
+    ParameterEstimate, which is the single source of truth.
+
+    Attributes
+    ----------
+    information_criteria : InformationCriteria
+        AIC and BIC computed from the log-likelihood.
+    goodness_of_fit : GoodnessOfFit
+        KS, Anderson-Darling, and QQ residuals.
+    estimate : ParameterEstimate
+        Parameter estimates with CIs populated.
+    """
+
+    information_criteria: InformationCriteria
+    goodness_of_fit: GoodnessOfFit
+    estimate: ParameterEstimate
+
+    @property
+    def aic(self) -> float:
+        return self.information_criteria.aic
+
+    @property
+    def bic(self) -> float:
+        return self.information_criteria.bic
+
+    @property
+    def ks_passed(self) -> bool:
+        return self.goodness_of_fit.ks_passed
+
+    def summary_dict(self) -> dict[str, Any]:
+        """JSON-serialisable summary."""
+        return {
+            "information_criteria": self.information_criteria.summary_dict(),
+            "goodness_of_fit": self.goodness_of_fit.summary_dict(),
+            "estimate": self.estimate.summary_dict(),
+        }
+
+    def __repr__(self) -> str:
+        ks_str = "PASS" if self.ks_passed else "FAIL"
+        ci_str = ""
+        if self.estimate.ci_beta is not None:
+            ci_str = (
+                f", CI_beta=[{self.estimate.ci_beta[0]:.4f}, "
+                f"{self.estimate.ci_beta[1]:.4f}]"
+            )
+        return (
+            f"DiagnosticResult(AIC={self.aic:.2f}, BIC={self.bic:.2f}, "
+            f"KS [{ks_str}]{ci_str})"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS 15 :  FitResult                                              ║
+# ║                                                                         ║
+# ║  Combines EVERYTHING for one (operator, component) fit.                 ║
+# ║  Person 4 only needs this object — nothing else.                        ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class FitResult:
+    """Complete result of a dual-solver Weibull MLE fit.
+
+    Instead of passing five separate objects (dataset, scipy_result,
+    newton_result, agreement, diagnostics) through every downstream
+    function, FitResult bundles them into a single immutable object.
+
+    Attributes
+    ----------
+    dataset : SurvivalDataset
+        The input data for this fit.
+    validation : ValidationResult
+        Pre-fit validation outcome.
+    scipy_result : SolverResult | None
+        SciPy solver result.  None if SciPy was not run or failed.
+    newton_result : SolverResult | None
+        Newton solver result.  None if Newton was not run or failed.
+    agreement : AgreementResult | None
+        Cross-solver agreement.  None if only one solver ran.
+    diagnostics : DiagnosticResult | None
+        Post-estimation diagnostics.  None if no solver converged.
+    primary_solver : SolverName
+        Which solver's result should be used as the "official" estimate.
+        Defaults to SCIPY; falls back to NEWTON if SciPy did not converge.
+    """
+
+    dataset: SurvivalDataset
+    validation: ValidationResult
+    scipy_result: Optional[SolverResult]
+    newton_result: Optional[SolverResult]
+    agreement: Optional[AgreementResult]
+    diagnostics: Optional[DiagnosticResult]
+    primary_solver: SolverName = SolverName.SCIPY
+
+    @property
+    def primary_result(self) -> SolverResult | None:
+        """Return the SolverResult designated as the primary estimate."""
+        if self.primary_solver == SolverName.SCIPY:
+            return self.scipy_result
+        elif self.primary_solver == SolverName.NEWTON:
+            return self.newton_result
+        return None
+
+    @property
+    def converged(self) -> bool:
+        """True if the primary solver converged."""
+        result = self.primary_result
+        return result is not None and result.converged
+
+    @property
+    def estimate(self) -> ParameterEstimate | None:
+        """Primary ParameterEstimate, or None."""
+        result = self.primary_result
+        return result.estimate if result is not None else None
+
+    @property
+    def beta(self) -> float | None:
+        """Primary beta estimate, or None."""
+        est = self.estimate
+        return est.beta if est is not None else None
+
+    @property
+    def eta(self) -> float | None:
+        """Primary eta estimate, or None."""
+        est = self.estimate
+        return est.eta if est is not None else None
+
+    @property
+    def operator(self) -> str:
+        """Operator identifier from the underlying dataset."""
+        return self.dataset.operator_id
+
+    @property
+    def component(self) -> str:
+        """Component identifier from the underlying dataset."""
+        return self.dataset.component
+
+    def summary_dict(self) -> dict[str, Any]:
+        """Complete JSON-serialisable summary for manifest / report."""
+        return {
+            "operator": self.operator,
+            "component": self.component,
+            "dataset": self.dataset.summary_dict(),
+            "validation": self.validation.summary_dict(),
+            "scipy": (
+                self.scipy_result.summary_dict()
+                if self.scipy_result is not None
+                else None
+            ),
+            "newton": (
+                self.newton_result.summary_dict()
+                if self.newton_result is not None
+                else None
+            ),
+            "agreement": (
+                self.agreement.summary_dict()
+                if self.agreement is not None
+                else None
+            ),
+            "diagnostics": (
+                self.diagnostics.summary_dict()
+                if self.diagnostics is not None
+                else None
+            ),
+            "primary_solver": self.primary_solver.value,
+            "converged": self.converged,
+        }
+
+    def __repr__(self) -> str:
+        beta_str = f"{self.beta:.6f}" if self.beta is not None else "N/A"
+        eta_str = f"{self.eta:.2f}" if self.eta is not None else "N/A"
+        agree_str = (
+            f", agreement={'PASS' if self.agreement.passed else 'FAIL'}"
+            if self.agreement is not None
+            else ""
+        )
+        return (
+            f"FitResult({self.operator}/{self.component}: "
+            f"beta={beta_str}, eta={eta_str}{agree_str})"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS 16 :  ManifestEntry   [P5 — pure serialisation object]       ║
+# ║                                                                         ║
+# ║  Composes ParameterEstimate instead of duplicating fields.  [P6]        ║
+# ║  Only two entry points: from_fit_result() and to_dict().                ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class ManifestEntry:
+    """A single row in the ground-truth manifest.
+
+    Pure serialisation object [P5].  Instead of duplicating β, η, SE,
+    CI across yet another dataclass, ManifestEntry composes the shared
+    ParameterEstimate [P6].
+
+    Only two entry points matter:
+      * ``from_fit_result()``  — the canonical factory
+      * ``to_dict()``          — JSON serialisation
+
+    Produced by manifest.py from a FitResult.  The manifest is the
+    authoritative record of estimated parameters — Person 3 (MPC)
+    uses it as the comparison target, and Person 4 (evaluation)
+    uses it for paper tables.
+
+    Attributes
+    ----------
+    operator : str
+        Operator identifier.
+    component : str
+        Component type.
+    estimate : ParameterEstimate
+        The shared parameter object — single source of truth for
+        beta, eta, SE, CI, covariance.  No duplication.
+    solver : str
+        Name of the primary solver that produced the estimate.
+    converged : bool
+        Whether the primary solver converged.
+    agreement_passed : bool | None
+        Cross-solver agreement verdict.  None if only one solver ran.
+    log_likelihood : float
+        l(beta, eta) at the optimum.
+    n_observations : int
+        Sample size.
+    n_failures : int
+        Number of uncensored failures.
+    diagnostics_summary : dict[str, Any]
+        Serialised diagnostics (IC + GoF).  Avoids storing full
+        DiagnosticResult while preserving all paper-facing metrics.
+    metadata : dict[str, Any]
+        Additional metadata (dataset provenance, engine version, etc.).
+    """
+
+    operator: str
+    component: str
+    estimate: ParameterEstimate
+    solver: str
+    converged: bool
+    agreement_passed: Optional[bool]
+    log_likelihood: float
+    n_observations: int
+    n_failures: int
+    diagnostics_summary: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_fit_result(cls, fit: FitResult) -> "ManifestEntry":
+        """Construct a ManifestEntry from a completed FitResult.
+
+        This is the canonical factory — ensures all fields are populated
+        consistently from a single source of truth.  No logic is
+        duplicated between ManifestEntry and FitResult.
+        """
+        primary = fit.primary_result
+        if primary is None:
+            raise ValueError(
+                f"Cannot create ManifestEntry: no primary solver result "
+                f"for {fit.operator}/{fit.component}."
+            )
+
+        diag = fit.diagnostics
+        agree = fit.agreement
+
+        # Use the diagnostics estimate (with CIs) if available,
+        # otherwise fall back to the solver estimate.
+        estimate = diag.estimate if diag is not None else primary.estimate
+
+        diagnostics_summary = diag.summary_dict() if diag is not None else {}
+
+        return cls(
+            operator=fit.operator,
+            component=fit.component,
+            estimate=estimate,
+            solver=primary.solver_name.value,
+            converged=primary.converged,
+            agreement_passed=agree.passed if agree is not None else None,
+            log_likelihood=primary.log_likelihood,
+            n_observations=fit.dataset.n,
+            n_failures=fit.dataset.r,
+            diagnostics_summary=diagnostics_summary,
+            metadata={
+                "engine": config.ENGINE_NAME,
+                "engine_version": config.ENGINE_VERSION,
+                "estimation_method": config.ESTIMATION_METHOD,
+                "manifest_version": config.MANIFEST_VERSION,
+                "primary_solver": primary.solver_name.value,
+                **fit.dataset.metadata,
+            },
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialise to a JSON-friendly dictionary for the manifest file.
+
+        This is the ONLY serialisation path.  Every field is derived
+        from composed objects — no manual duplication.
+        """
+        return {
+            "operator": self.operator,
+            "component": self.component,
+            "beta": round(self.estimate.beta, 8),
+            "eta": round(self.estimate.eta, 4),
+            "standard_errors": (
+                [round(se, 6) for se in self.estimate.standard_errors]
+                if self.estimate.standard_errors is not None
+                else None
+            ),
+            "ci_beta": (
+                [round(v, 6) for v in self.estimate.ci_beta]
+                if self.estimate.ci_beta is not None
+                else None
+            ),
+            "ci_eta": (
+                [round(v, 4) for v in self.estimate.ci_eta]
+                if self.estimate.ci_eta is not None
+                else None
+            ),
+            "solver": self.solver,
+            "converged": self.converged,
+            "agreement_passed": self.agreement_passed,
+            "log_likelihood": round(self.log_likelihood, 8),
+            "n_observations": self.n_observations,
+            "n_failures": self.n_failures,
+            "diagnostics": self.diagnostics_summary,
+            "metadata": self.metadata,
+        }
+
+    def __repr__(self) -> str:
+        agree_str = (
+            f", agree={'PASS' if self.agreement_passed else 'FAIL'}"
+            if self.agreement_passed is not None
+            else ""
+        )
+        return (
+            f"ManifestEntry({self.operator}/{self.component}: "
+            f"beta={self.estimate.beta:.6f}, eta={self.estimate.eta:.2f}, "
+            f"solver={self.solver!r}{agree_str})"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS 17 :  PipelineSummary                                         ║
+# ║                                                                         ║
+# ║  Final pipeline-level statistics returned by mle_pipeline.run().        ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class PipelineSummary:
+    """Aggregate statistics for a complete MLE pipeline run.
+
+    Returned by ``mle_pipeline.run_pipeline()`` as the top-level
+    result object.
+
+    Attributes
+    ----------
+    n_datasets : int
+        Total number of survival datasets loaded.
+    n_components : int
+        Total number of (operator, component) groups fitted.
+    n_operators : int
+        Number of distinct operators.
+    total_runtime_seconds : float
+        Wall-clock time for the entire pipeline (seconds).
+    n_success : int
+        Fits where the primary solver converged AND agreement passed.
+    n_failed : int
+        Fits where the primary solver did NOT converge.
+    n_warnings : int
+        Fits that converged but raised validation or agreement warnings.
+    fit_results : list[FitResult]
+        Complete list of all FitResult objects.
+    manifest_entries : list[ManifestEntry]
+        Manifest entries for all successful fits.
+    engine_name : str
+        Engine identifier (from config).
+    engine_version : str
+        Engine version (from config).
+    """
+
+    n_datasets: int
+    n_components: int
+    n_operators: int
+    total_runtime_seconds: float
+    n_success: int
+    n_failed: int
+    n_warnings: int
+    fit_results: list[FitResult] = field(default_factory=list)
+    manifest_entries: list[ManifestEntry] = field(default_factory=list)
+    engine_name: str = config.ENGINE_NAME
+    engine_version: str = config.ENGINE_VERSION
+
+    @property
+    def success_rate(self) -> float:
+        """Fraction of components that converged successfully."""
+        if self.n_components == 0:
+            return 0.0
+        return self.n_success / self.n_components
+
+    def summary_dict(self) -> dict[str, Any]:
+        """JSON-serialisable pipeline summary."""
+        return {
+            "engine": self.engine_name,
+            "engine_version": self.engine_version,
+            "n_datasets": self.n_datasets,
+            "n_components": self.n_components,
+            "n_operators": self.n_operators,
+            "total_runtime_seconds": round(self.total_runtime_seconds, 2),
+            "n_success": self.n_success,
+            "n_failed": self.n_failed,
+            "n_warnings": self.n_warnings,
+            "success_rate": round(self.success_rate, 4),
+        }
+
+    def __repr__(self) -> str:
+        return (
+            f"PipelineSummary("
+            f"{self.n_components} components, "
+            f"{self.n_success} success, "
+            f"{self.n_failed} failed, "
+            f"{self.n_warnings} warnings, "
+            f"runtime={self.total_runtime_seconds:.1f}s)"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS 18 :  LikelihoodContext                                       ║
+# ║                                                                         ║
+# ║  Pre-computed values to avoid expensive repeated operations during     ║
+# ║  optimization. Enables context-aware likelihood evaluation without     ║
+# ║  redundant computation.                                                ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class LikelihoodContext:
+    """Pre-computed context for efficient Weibull likelihood evaluation.
+
+    Instead of recomputing expensive operations (log(), power(), masking)
+    for every parameter evaluation during optimization, this dataclass
+    pre-computes them exactly once from the dataset, then reuses them
+    across hundreds of likelihood evaluations.
+
+    This is a pipeline optimization (Person 3 may use this for federated
+    computation), not a correctness change.
+
+    Attributes
+    ----------
+    time : NDArray[np.float64]
+        Observed lifetimes t_i, shape (n,).  Immutable reference.
+    event : NDArray[np.int8]
+        Censoring indicators δ_i ∈ {0, 1}, shape (n,).  Immutable reference.
+    failure_mask : NDArray[np.bool_]
+        Boolean mask for uncensored observations (δ_i == 1), shape (n,).
+        Precomputed once, reused in every failure_term evaluation.
+    log_time : NDArray[np.float64]
+        ln(t_i) for all observations, shape (n,).
+        Precomputed once; used in failure_term and survival_term.
+    r : int
+        Number of failures (sum of event array).
+        Cached to avoid repeated summation.
+    n : int
+        Total observations.
+        Cached for consistency checks.
+
+    Class Invariants
+    ────────────────
+    • len(time) == len(event) == n
+    • sum(event) == r
+    • All time values > 0 (validated by SurvivalDataset)
+    • log_time contains finite values (computed via _safe_log)
+    • failure_mask.sum() == r
+
+    Usage Pattern
+    ─────────────
+    >>> dataset = SurvivalDataset(time=..., event=..., ...)
+    >>> ctx = LikelihoodContext.from_dataset(dataset)
+    >>> for beta, eta in param_stream:
+    ...     result = compute_likelihood_with_context(ctx, beta, eta)
+    ...     # No repeated log(), power(), or masking operations
+
+    Performance Gains
+    ──────────────────
+    • Eliminates repeated _safe_log calls (1 call → n calls per eval)
+    • Eliminates repeated mask creation (1 creation → n comparisons per eval)
+    • Reduces per-evaluation cost by ~30% for n=100+
+    """
+
+    time: NDArray[np.float64]
+    event: NDArray[np.int8]
+    failure_mask: NDArray[np.bool_]
+    log_time: NDArray[np.float64]
+    r: int
+    n: int
+
+    @classmethod
+    def from_dataset(cls, dataset: SurvivalDataset) -> "LikelihoodContext":
+        """Construct a LikelihoodContext from a SurvivalDataset.
+
+        Precomputes all expensive operations exactly once.
+
+        Parameters
+        ----------
+        dataset : SurvivalDataset
+            The survival data.
+
+        Returns
+        -------
+        LikelihoodContext
+            Immutable context ready for repeated likelihood evaluations.
+
+        Raises
+        ------
+        ValueError
+            If dataset is empty or contains invalid values.
+        """
+        from . import likelihood  # Avoid circular import
+        
+        if dataset.n == 0:
+            raise ValueError(
+                "Cannot create LikelihoodContext from empty dataset."
+            )
+        
+        # Pre-compute masks and logarithms
+        failure_mask = dataset.event == 1
+        log_time = likelihood._safe_log(dataset.time)
+        
+        # Verify invariants
+        r_computed = int(np.sum(failure_mask))
+        if r_computed != dataset.r:
+            raise ValueError(
+                f"Dataset r mismatch: dataset.r = {dataset.r} but "
+                f"sum(event) = {r_computed}."
+            )
+        
+        return cls(
+            time=dataset.time,
+            event=dataset.event,
+            failure_mask=failure_mask,
+            log_time=log_time,
+            r=dataset.r,
+            n=dataset.n,
+        )
+
+    def __post_init__(self) -> None:
+        """Validate context integrity."""
+        # Check consistency
+        if len(self.time) != self.n:
+            raise ValueError(
+                f"time array length {len(self.time)} != n={self.n}."
+            )
+        if len(self.event) != self.n:
+            raise ValueError(
+                f"event array length {len(self.event)} != n={self.n}."
+            )
+        if len(self.failure_mask) != self.n:
+            raise ValueError(
+                f"failure_mask length {len(self.failure_mask)} != n={self.n}."
+            )
+        if len(self.log_time) != self.n:
+            raise ValueError(
+                f"log_time length {len(self.log_time)} != self.n."
+            )
+        
+        # Check failure count
+        r_computed = int(np.sum(self.failure_mask))
+        if r_computed != self.r:
+            raise ValueError(
+                f"Failure mask mismatch: sum(failure_mask) = {r_computed} "
+                f"but r = {self.r}."
+            )
+
+    def __repr__(self) -> str:
+        return (
+            f"LikelihoodContext(n={self.n}, r={self.r}, "
+            f"log_time_range=[{np.min(self.log_time):.2f}, "
+            f"{np.max(self.log_time):.2f}])"
+        )

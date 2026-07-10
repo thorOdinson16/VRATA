@@ -1,0 +1,38 @@
+# --- Python cache and bytecode ---
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pkl
+
+# --- Virtual environments ---
+vrata-env/
+.env/
+.venv/
+env/
+venv/
+
+
+# --- Logs and reports ---
+*.log
+*.out
+*.err
+
+# --- Data folders (raw + processed) ---
+data/raw/
+
+
+# --- Build / packaging ---
+*.egg-info/
+dist/
+build/
+
+# --- OS / editor files ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# --- Misc ---
+*.bak
+*.tmp

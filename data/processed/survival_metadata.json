@@ -1,0 +1,152 @@
+{
+  "phase": "Phase 4 \u2014 Survival Dataset Construction",
+  "generated_at": "2026-07-10T16:54:24.926829+00:00",
+  "pipeline": "GUHYA / VRATA \u2014 Federated Wind Turbine Reliability",
+  "software_versions": {
+    "python": "3.12.6",
+    "pandas": "2.3.3",
+    "numpy": "2.5.1"
+  },
+  "statistical_model": {
+    "name": "Time-to-First-Failure",
+    "formula": "T_i = min(T_{i,1}, T_{i,2}, ...)",
+    "reference": "Nelson (1982), Applied Life Data Analysis, \u00a73.2"
+  },
+  "independence_assumption": "Each (turbine_id, component) pair is modelled as an independent renewal process.  Only the first observed failure contributes to the baseline Weibull MLE.  Repeated failures are preserved in audit/removed_repeat_failures.parquet.",
+  "censoring_scheme": "Right-censoring (Type I / administrative end-of-window)",
+  "global_diagnostics": {
+    "n_lifetimes": 60,
+    "n_failures": 38,
+    "n_censored": 22,
+    "censoring_pct": 36.67,
+    "t_min_hours": 8681.0,
+    "t_max_hours": 11025.67,
+    "t_median_hours": 9213.75,
+    "t_mean_hours": 9268.91,
+    "t_std_hours": 434.91,
+    "t_q25_hours": 9007.42,
+    "t_q75_hours": 9342.54
+  },
+  "n_repeat_obs_removed": 35,
+  "operator_statistics": {
+    "Operator_A": {
+      "n_total": 20,
+      "n_failures": 13,
+      "n_censored": 7,
+      "censoring_pct": 35.0,
+      "median_T_hours": 9154.75,
+      "mean_T_hours": 9205.73,
+      "components": [
+        "Bearing",
+        "Blade",
+        "Converter",
+        "Gearbox",
+        "Hydraulic",
+        "Lubrication",
+        "Pitch",
+        "Rotor",
+        "Thermal",
+        "Transformer",
+        "Turbine"
+      ],
+      "n_turbines": 9,
+      "component_coverage": {
+        "Bearing": true,
+        "Blade": true,
+        "Brake": false,
+        "Control": false,
+        "Converter": true,
+        "Cooling": false,
+        "Gearbox": true,
+        "Hydraulic": true,
+        "Lubrication": true,
+        "Pitch": true,
+        "Rotor": true,
+        "Thermal": true,
+        "Transformer": true,
+        "Turbine": true,
+        "Yaw": false
+      }
+    },
+    "Operator_B": {
+      "n_total": 20,
+      "n_failures": 12,
+      "n_censored": 8,
+      "censoring_pct": 40.0,
+      "median_T_hours": 9189.25,
+      "mean_T_hours": 9255.0,
+      "components": [
+        "Bearing",
+        "Blade",
+        "Control",
+        "Gearbox",
+        "Hydraulic",
+        "Pitch",
+        "Thermal",
+        "Transformer",
+        "Turbine",
+        "Yaw"
+      ],
+      "n_turbines": 9,
+      "component_coverage": {
+        "Bearing": true,
+        "Blade": true,
+        "Brake": false,
+        "Control": true,
+        "Converter": false,
+        "Cooling": false,
+        "Gearbox": true,
+        "Hydraulic": true,
+        "Lubrication": false,
+        "Pitch": true,
+        "Rotor": false,
+        "Thermal": true,
+        "Transformer": true,
+        "Turbine": true,
+        "Yaw": true
+      }
+    },
+    "Operator_C": {
+      "n_total": 20,
+      "n_failures": 13,
+      "n_censored": 7,
+      "censoring_pct": 35.0,
+      "median_T_hours": 9262.67,
+      "mean_T_hours": 9345.99,
+      "components": [
+        "Bearing",
+        "Brake",
+        "Control",
+        "Cooling",
+        "Hydraulic",
+        "Lubrication",
+        "Pitch",
+        "Rotor",
+        "Thermal",
+        "Turbine"
+      ],
+      "n_turbines": 9,
+      "component_coverage": {
+        "Bearing": true,
+        "Blade": false,
+        "Brake": true,
+        "Control": true,
+        "Converter": false,
+        "Cooling": true,
+        "Gearbox": false,
+        "Hydraulic": true,
+        "Lubrication": true,
+        "Pitch": true,
+        "Rotor": true,
+        "Thermal": true,
+        "Transformer": false,
+        "Turbine": true,
+        "Yaw": false
+      }
+    }
+  },
+  "output_schema": {
+    "T": "Observed survival/censoring time [hours]",
+    "delta": "Censoring indicator: 1 = failure, 0 = right-censored"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "seed": 42,
+  "algorithm": "Weighted Greedy Multi-Objective Optimization",
+  "version": "3.0.0",
+  "timestamp_utc": "2026-07-10T14:47:10.719808+00:00",
+  "weights": {
+    "failures": 2.0,
+    "hours": 1.5,
+    "turbines": 1.0,
+    "events": 1.0,
+    "components": 2.5
+  },
+  "validation_tolerances": {
+    "max_failure_gap": 1,
+    "max_hours_pct_gap": 0.1,
+    "max_events_pct_gap": 0.1
+  }
+}

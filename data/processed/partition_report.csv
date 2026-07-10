@@ -1,0 +1,4 @@
+Operator,Turbines,Failures,Bearing,Blade,Brake,Control,Converter,Cooling,Gearbox,Hydraulic,Lubrication,Pitch,Rotor,Thermal,Transformer,Turbine,Yaw,Total Events,Operating Hours,Failure %
+Operator_A,9,14,1,1,0,0,1,0,1,2,1,1,1,1,1,3,0,32,293164.0,43.8%
+Operator_B,9,15,2,2,0,1,0,0,1,4,0,1,0,1,1,1,1,33,302809.67,45.5%
+Operator_C,9,15,2,0,1,1,0,1,0,2,1,3,1,1,0,2,0,30,277851.0,50.0%
