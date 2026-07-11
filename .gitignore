@@ -1,1 +1,52 @@
+# --- Python cache and bytecode ---
 __pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.pkl
+
+# --- Virtual environments ---
+vrata-env/
+.env/
+.venv/
+env/
+venv/
+
+
+# --- Logs and reports ---
+*.log
+*.out
+*.err
+
+# --- Data folders (raw + processed) ---
+data/raw/
+
+
+# --- Build / packaging ---
+*.egg-info/
+dist/
+build/
+
+# --- OS / editor files ---
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# --- Misc ---
+*.bak
+*.tmp
+
+# --- Project-specific ignores ---
+
+# Documentation and summaries
+PHASE5_ARCHITECTURE.md
+SCIPY_SOLVER_FROZEN.md
+PHASE4_FIXES_SUMMARY.md
+RECTIFICATIONS_SUMMARY.md
+
+# Test scripts
+test_phase5_validation.py
+test_refactoring.py
+test_care_loader_validation.py
+test_rectifications.py
