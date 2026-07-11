@@ -43,7 +43,6 @@ Independence assumption:
     the MLE sample; they are preserved in an audit file so the transformation
     is fully reproducible.
 
-Author : Abhi  (Person 1 — Reliability & Data, GUHYA Project)
 Target : IDSCS 2026 / Springer LNNS
 """
 
@@ -198,7 +197,6 @@ def load_inputs(
              df_assignments.shape[0], df_assignments.shape[1], df_assignments.columns.tolist())
     return df_canonical, df_assignments
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # 2. SCHEMA VALIDATION  (structural; not statistical)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -244,7 +242,6 @@ def validate_inputs(
         )
 
     log.info("Schema validation PASSED.")
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 3. MERGE  (operator context join)
@@ -329,7 +326,6 @@ def merge_assignments(
         df_merged["operator_id"].nunique(),
     )
     return df_merged
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 4. LIFETIME EXTRACTION  —  Time-to-First-Failure
@@ -431,7 +427,6 @@ def extract_first_failures(
     )
     return df_lifetimes, df_removed
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # 5. LIFETIME VALIDATION  (statistical)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -524,7 +519,6 @@ def validate_lifetimes(df_lifetimes: pd.DataFrame) -> dict:
     log.info("── Lifetime validation PASSED ───────────────────────────")
     return diag
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # 6. BUILD SURVIVAL DATASET  (explicit delta derivation)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -573,7 +567,6 @@ def build_survival_dataset(df_lifetimes: pd.DataFrame) -> pd.DataFrame:
     )
     return df
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # 7. SURVIVAL DATASET VALIDATION  (per-operator MLE identifiability)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -581,7 +574,7 @@ def build_survival_dataset(df_lifetimes: pd.DataFrame) -> pd.DataFrame:
 def validate_survival_dataset(df: pd.DataFrame) -> dict:
     """
     Verify that every operator partition meets the requirements for
-    censored Weibull MLE (as required by Person 3).
+    censored Weibull MLE (as required by Numerical Methods).
 
     Per-operator checks
     -------------------
@@ -672,12 +665,11 @@ def validate_survival_dataset(df: pd.DataFrame) -> dict:
         error_block = "\n".join(f"  • {e}" for e in errors)
         raise ValueError(
             f"Statistical validation FAILED:\n{error_block}\n"
-            "Resolve the issues above before passing data to Person 3."
+            "Resolve the issues above before passing data to Numerical Methods."
         )
 
     log.info("── Statistical validation PASSED for all operators ──────")
     return op_stats
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 8. EXPORT — per-operator datasets
@@ -713,7 +705,6 @@ def export_operator_datasets(
 
     return written
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # 9. EXPORT — per-component datasets
 # ─────────────────────────────────────────────────────────────────────────────
@@ -727,7 +718,7 @@ def export_component_datasets(
 
     Naming convention:  <operator_lower>_<component_slug>.parquet
 
-    This pre-filtered layout lets Person 3 load a component-specific Weibull
+    This pre-filtered layout lets Numerical Methods load a component-specific Weibull
     slice with a single pd.read_parquet() call and zero additional filtering.
     It is also what enables *per-component* shape-parameter heterogeneity to
     be studied without modifying the MPC protocol.
@@ -778,7 +769,6 @@ def export_component_datasets(
 
     return written
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # 12. EXPORT — audit trail
 # ─────────────────────────────────────────────────────────────────────────────
@@ -815,7 +805,6 @@ def export_audit_trail(
         )
 
     return fname
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 13. EXPORT — metadata JSON
@@ -873,7 +862,6 @@ def export_metadata(
 
     log.info("Metadata written : %s", fname)
     return fname
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 12. EXPORT — Markdown report
@@ -939,7 +927,6 @@ def export_survival_statistics(
         fname, len(df_stats),
     )
     return fname
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 14. EXPORT — Markdown report
@@ -1095,7 +1082,6 @@ def export_report(
     log.info("Report written   : %s", fname)
     return fname
 
-
 # ─────────────────────────────────────────────────────────────────────────────
 # 15. ORCHESTRATOR  (coordination only — no logic)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1169,7 +1155,6 @@ def main() -> None:
     except Exception as exc:  # noqa: BLE001
         log.exception("Phase 4 — UNEXPECTED ERROR: %s", exc)
         sys.exit(3)
-
 
 if __name__ == "__main__":
     main()

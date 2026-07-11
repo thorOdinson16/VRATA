@@ -42,7 +42,6 @@ Public API  (6 functions — everything else is private)
   validate_hessian(hessian)             → ValidationResult
   validate_trace(trace)                 → ValidationResult
 
-Author  : Abhi  (Person 1 — Reliability & Data, GUHYA Project)
 Target  : IDSCS 2026 / Springer LNNS
 Version : 5.1.0
 """
@@ -70,7 +69,6 @@ from .models import (
 if TYPE_CHECKING:
     pass  # future type-only imports
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  PRIVATE HELPERS                                                        ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
@@ -89,14 +87,12 @@ def _check(
         message=message,
     )
 
-
 def _has_error(checks: list[ValidationCheck]) -> bool:
     """True if any check has severity ERROR and did not pass."""
     return any(
         not c.passed and c.severity == ValidationSeverity.ERROR
         for c in checks
     )
-
 
 def _aggregate_status(checks: list[ValidationCheck]) -> ValidationStatus:
     """Derive the aggregate ValidationStatus from a list of checks.
@@ -122,7 +118,6 @@ def _aggregate_status(checks: list[ValidationCheck]) -> ValidationStatus:
         return ValidationStatus.WARN
     return ValidationStatus.PASS
 
-
 def _build_dataset_result(
     checks: list[ValidationCheck],
     dataset: SurvivalDataset,
@@ -140,7 +135,6 @@ def _build_dataset_result(
         checks=checks,
     )
 
-
 def _build_generic_result(checks: list[ValidationCheck]) -> ValidationResult:
     """Assemble a ValidationResult with no dataset context.
 
@@ -155,7 +149,6 @@ def _build_generic_result(checks: list[ValidationCheck]) -> ValidationResult:
         censoring_fraction=0.0,
         checks=checks,
     )
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  STAGE 1 — STRUCTURAL VALIDATION                                       ║
@@ -174,7 +167,6 @@ def _validate_dataset_not_none(dataset: SurvivalDataset) -> ValidationCheck:
         severity=ValidationSeverity.ERROR,
         message="Dataset is valid." if passed else "Dataset is None.",
     )
-
 
 def _validate_arrays_exist(dataset: SurvivalDataset) -> list[ValidationCheck]:
     """Check that time and event arrays exist and are numpy arrays."""
@@ -205,7 +197,6 @@ def _validate_arrays_exist(dataset: SurvivalDataset) -> list[ValidationCheck]:
     ))
 
     return checks
-
 
 def _validate_array_shapes(dataset: SurvivalDataset) -> list[ValidationCheck]:
     """Check that time and event arrays are 1-D and length-matched."""
@@ -253,7 +244,6 @@ def _validate_array_shapes(dataset: SurvivalDataset) -> list[ValidationCheck]:
 
     return checks
 
-
 def _validate_dtypes(dataset: SurvivalDataset) -> list[ValidationCheck]:
     """Check that arrays use canonical dtypes."""
     checks = []
@@ -291,7 +281,6 @@ def _validate_dtypes(dataset: SurvivalDataset) -> list[ValidationCheck]:
 
     return checks
 
-
 def _validate_non_empty(dataset: SurvivalDataset) -> ValidationCheck:
     """Check that the dataset contains at least one observation."""
     n = dataset.n
@@ -306,7 +295,6 @@ def _validate_non_empty(dataset: SurvivalDataset) -> ValidationCheck:
             else "Dataset is empty (n = 0)."
         ),
     )
-
 
 def _validate_metadata(dataset: SurvivalDataset) -> ValidationCheck:
     """Check that the dataset has non-empty name and operator_id."""
@@ -328,7 +316,6 @@ def _validate_metadata(dataset: SurvivalDataset) -> ValidationCheck:
             )
         ),
     )
-
 
 def _stage_1_structural(dataset: SurvivalDataset) -> list[ValidationCheck]:
     """Run all Stage 1 (structural) validation checks.
@@ -359,7 +346,6 @@ def _stage_1_structural(dataset: SurvivalDataset) -> list[ValidationCheck]:
 
     return checks
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  STAGE 2 — PHYSICAL VALIDATION                                         ║
 # ║                                                                         ║
@@ -386,7 +372,6 @@ def _validate_lifetimes_positive(dataset: SurvivalDataset) -> ValidationCheck:
         ),
     )
 
-
 def _validate_lifetimes_finite(dataset: SurvivalDataset) -> ValidationCheck:
     """All lifetimes must be finite (no NaN or inf)."""
     n_nan = int(np.sum(np.isnan(dataset.time)))
@@ -408,7 +393,6 @@ def _validate_lifetimes_finite(dataset: SurvivalDataset) -> ValidationCheck:
         ),
     )
 
-
 def _validate_events_binary(dataset: SurvivalDataset) -> ValidationCheck:
     """Censoring indicators must be binary: δ_i ∈ {0, 1}."""
     unique_vals = set(np.unique(dataset.event).tolist())
@@ -427,7 +411,6 @@ def _validate_events_binary(dataset: SurvivalDataset) -> ValidationCheck:
             )
         ),
     )
-
 
 def _validate_lifetimes_reasonable(dataset: SurvivalDataset) -> ValidationCheck:
     """Check for unreasonably extreme lifetimes.
@@ -454,7 +437,6 @@ def _validate_lifetimes_reasonable(dataset: SurvivalDataset) -> ValidationCheck:
         ),
     )
 
-
 def _stage_2_physical(dataset: SurvivalDataset) -> list[ValidationCheck]:
     """Run all Stage 2 (physical) validation checks."""
     return [
@@ -463,7 +445,6 @@ def _stage_2_physical(dataset: SurvivalDataset) -> list[ValidationCheck]:
         _validate_events_binary(dataset),
         _validate_lifetimes_reasonable(dataset),
     ]
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  STAGE 3 — STATISTICAL VALIDATION                                      ║
@@ -496,7 +477,6 @@ def _validate_sample_size(dataset: SurvivalDataset) -> ValidationCheck:
         ),
     )
 
-
 def _validate_failure_count(dataset: SurvivalDataset) -> ValidationCheck:
     """Number of failures must meet MIN_FAILURES.
 
@@ -527,7 +507,6 @@ def _validate_failure_count(dataset: SurvivalDataset) -> ValidationCheck:
         ),
     )
 
-
 def _validate_not_all_censored(dataset: SurvivalDataset) -> ValidationCheck:
     """Dataset must contain at least one failure (not 100% censored)."""
     r = dataset.r
@@ -546,7 +525,6 @@ def _validate_not_all_censored(dataset: SurvivalDataset) -> ValidationCheck:
             )
         ),
     )
-
 
 def _validate_censoring_fraction(dataset: SurvivalDataset) -> ValidationCheck:
     """Warn if censoring fraction is 0% or very high (> 90%).
@@ -590,7 +568,6 @@ def _validate_censoring_fraction(dataset: SurvivalDataset) -> ValidationCheck:
         message=f"Censoring fraction = {cf:.1%} is within normal range.",
     )
 
-
 def _validate_variance(dataset: SurvivalDataset) -> ValidationCheck:
     """Lifetime variance must be strictly positive.
 
@@ -613,7 +590,6 @@ def _validate_variance(dataset: SurvivalDataset) -> ValidationCheck:
             )
         ),
     )
-
 
 def _validate_dynamic_range(dataset: SurvivalDataset) -> ValidationCheck:
     """Check that lifetimes span a sufficient range for MLE stability.
@@ -643,7 +619,6 @@ def _validate_dynamic_range(dataset: SurvivalDataset) -> ValidationCheck:
             )
         ),
     )
-
 
 def _validate_cross_field_consistency(dataset: SurvivalDataset) -> list[ValidationCheck]:
     """Validate cross-field consistency in SurvivalDataset.
@@ -725,7 +700,6 @@ def _validate_cross_field_consistency(dataset: SurvivalDataset) -> list[Validati
 
     return checks
 
-
 def _stage_3_statistical(dataset: SurvivalDataset) -> list[ValidationCheck]:
     """Run all Stage 3 (statistical) validation checks."""
     return [
@@ -736,7 +710,6 @@ def _stage_3_statistical(dataset: SurvivalDataset) -> list[ValidationCheck]:
         _validate_variance(dataset),
         _validate_dynamic_range(dataset),
     ]
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  STAGE 4 — NUMERICAL VALIDATION                                        ║
@@ -788,7 +761,6 @@ def _validate_initial_eta(dataset: SurvivalDataset) -> ValidationCheck:
         ),
     )
 
-
 def _validate_log_domain(dataset: SurvivalDataset) -> ValidationCheck:
     """Check that all lifetimes are safely above the log-floor.
 
@@ -813,7 +785,6 @@ def _validate_log_domain(dataset: SurvivalDataset) -> ValidationCheck:
             )
         ),
     )
-
 
 def _validate_overflow_risk(dataset: SurvivalDataset) -> ValidationCheck:
     """Check that (t_max / eta_min) ^ beta_max won't overflow.
@@ -849,7 +820,6 @@ def _validate_overflow_risk(dataset: SurvivalDataset) -> ValidationCheck:
         ),
     )
 
-
 def _validate_bounds_consistency(dataset: SurvivalDataset) -> ValidationCheck:
     """Sanity check: config parameter bounds are internally consistent.
 
@@ -875,7 +845,6 @@ def _validate_bounds_consistency(dataset: SurvivalDataset) -> ValidationCheck:
         ),
     )
 
-
 def _stage_4_numerical(dataset: SurvivalDataset) -> list[ValidationCheck]:
     """Run all Stage 4 (numerical) validation checks."""
     return [
@@ -884,7 +853,6 @@ def _stage_4_numerical(dataset: SurvivalDataset) -> list[ValidationCheck]:
         _validate_overflow_risk(dataset),
         _validate_bounds_consistency(dataset),
     ]
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  STAGE 5 — SOLVER VALIDATION  (post-optimisation)                      ║
@@ -912,7 +880,6 @@ def _validate_convergence(result: SolverResult) -> ValidationCheck:
             )
         ),
     )
-
 
 def _validate_result_parameters(result: SolverResult) -> list[ValidationCheck]:
     """Check that estimated parameters are within config bounds."""
@@ -954,7 +921,6 @@ def _validate_result_parameters(result: SolverResult) -> list[ValidationCheck]:
 
     return checks
 
-
 def _validate_gradient_norm(result: SolverResult) -> ValidationCheck:
     """Check that the gradient norm at the optimum is acceptably small.
 
@@ -980,7 +946,6 @@ def _validate_gradient_norm(result: SolverResult) -> ValidationCheck:
         ),
     )
 
-
 def _validate_log_likelihood_finite(result: SolverResult) -> ValidationCheck:
     """Check that the log-likelihood at the optimum is finite."""
     ll = result.log_likelihood
@@ -1001,7 +966,6 @@ def _validate_log_likelihood_finite(result: SolverResult) -> ValidationCheck:
         ),
     )
 
-
 def _stage_5_solver(result: SolverResult) -> list[ValidationCheck]:
     """Run all Stage 5 (solver) validation checks."""
     checks = []
@@ -1010,7 +974,6 @@ def _stage_5_solver(result: SolverResult) -> list[ValidationCheck]:
     checks.append(_validate_gradient_norm(result))
     checks.append(_validate_log_likelihood_finite(result))
     return checks
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  COVARIANCE VALIDATION                                                 ║
@@ -1030,7 +993,6 @@ def _validate_cov_shape(cov: NDArray) -> ValidationCheck:
         ),
     )
 
-
 def _validate_cov_finite(cov: NDArray) -> ValidationCheck:
     """Covariance matrix must contain only finite values."""
     n_bad = int(np.sum(~np.isfinite(cov)))
@@ -1045,7 +1007,6 @@ def _validate_cov_finite(cov: NDArray) -> ValidationCheck:
             else f"Covariance contains {n_bad} non-finite element(s)."
         ),
     )
-
 
 def _validate_cov_symmetric(cov: NDArray) -> ValidationCheck:
     """Covariance matrix must be symmetric."""
@@ -1064,7 +1025,6 @@ def _validate_cov_symmetric(cov: NDArray) -> ValidationCheck:
             )
         ),
     )
-
 
 def _validate_cov_positive_definite(cov: NDArray) -> ValidationCheck:
     """Covariance matrix must be positive semi-definite.
@@ -1093,7 +1053,6 @@ def _validate_cov_positive_definite(cov: NDArray) -> ValidationCheck:
         ),
     )
 
-
 def _validate_cov_variances_positive(cov: NDArray) -> ValidationCheck:
     """Diagonal elements (variances) must be positive."""
     var_beta = float(cov[0, 0])
@@ -1114,7 +1073,6 @@ def _validate_cov_variances_positive(cov: NDArray) -> ValidationCheck:
             )
         ),
     )
-
 
 def _validate_cov_condition_number(cov: NDArray) -> ValidationCheck:
     """Warn if the covariance matrix is near-singular.
@@ -1141,7 +1099,6 @@ def _validate_cov_condition_number(cov: NDArray) -> ValidationCheck:
             )
         ),
     )
-
 
 def _validate_cov_correlation(cov: NDArray) -> ValidationCheck:
     """Check that the implied correlation coefficient |ρ| < 1."""
@@ -1171,7 +1128,6 @@ def _validate_cov_correlation(cov: NDArray) -> ValidationCheck:
         ),
     )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  HESSIAN VALIDATION                                                    ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
@@ -1190,7 +1146,6 @@ def _validate_hess_shape(hessian: NDArray) -> ValidationCheck:
         ),
     )
 
-
 def _validate_hess_finite(hessian: NDArray) -> ValidationCheck:
     """Hessian must contain only finite values."""
     n_bad = int(np.sum(~np.isfinite(hessian)))
@@ -1205,7 +1160,6 @@ def _validate_hess_finite(hessian: NDArray) -> ValidationCheck:
             else f"Hessian contains {n_bad} non-finite element(s)."
         ),
     )
-
 
 def _validate_hess_symmetric(hessian: NDArray) -> ValidationCheck:
     """Hessian must be symmetric."""
@@ -1225,7 +1179,6 @@ def _validate_hess_symmetric(hessian: NDArray) -> ValidationCheck:
             )
         ),
     )
-
 
 def _validate_hess_negative_definite(hessian: NDArray) -> ValidationCheck:
     """At a maximum, the Hessian of the log-likelihood must be negative definite.
@@ -1252,7 +1205,6 @@ def _validate_hess_negative_definite(hessian: NDArray) -> ValidationCheck:
         ),
     )
 
-
 def _validate_hess_condition(hessian: NDArray) -> ValidationCheck:
     """Warn if the Hessian is near-singular."""
     cond = float(np.linalg.cond(hessian))
@@ -1271,7 +1223,6 @@ def _validate_hess_condition(hessian: NDArray) -> ValidationCheck:
             )
         ),
     )
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  TRACE VALIDATION                                                      ║
@@ -1292,7 +1243,6 @@ def _validate_trace_non_empty(
             else "Optimization trace is empty."
         ),
     )
-
 
 def _validate_trace_monotonic(
     trace: list[OptimizationTraceEntry],
@@ -1337,7 +1287,6 @@ def _validate_trace_monotonic(
         ),
     )
 
-
 def _validate_trace_bounds(
     trace: list[OptimizationTraceEntry],
 ) -> ValidationCheck:
@@ -1365,7 +1314,6 @@ def _validate_trace_bounds(
             )
         ),
     )
-
 
 def _validate_trace_oscillation(
     trace: list[OptimizationTraceEntry],
@@ -1430,7 +1378,6 @@ def _validate_trace_oscillation(
             )
         ),
     )
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  PUBLIC API                                                             ║
@@ -1509,7 +1456,6 @@ def validate_dataset(dataset: SurvivalDataset) -> ValidationResult:
         return _build_dataset_result(checks, dataset)
 
     return _build_dataset_result(checks, dataset)
-
 
 def validate_parameters(beta: float, eta: float) -> ValidationResult:
     """Parameter-space validation: are β and η within feasible bounds?
@@ -1608,7 +1554,6 @@ def validate_parameters(beta: float, eta: float) -> ValidationResult:
 
     return _build_generic_result(checks)
 
-
 def validate_solver_result(result: SolverResult) -> ValidationResult:
     """Post-fit validation: is the solver output numerically trustworthy?
 
@@ -1628,7 +1573,6 @@ def validate_solver_result(result: SolverResult) -> ValidationResult:
     """
     checks = _stage_5_solver(result)
     return _build_generic_result(checks)
-
 
 def validate_covariance(covariance: NDArray) -> ValidationResult:
     """Validate the estimated covariance matrix of (β̂, η̂).
@@ -1664,7 +1608,6 @@ def validate_covariance(covariance: NDArray) -> ValidationResult:
 
     return _build_generic_result(checks)
 
-
 def validate_hessian(hessian: NDArray) -> ValidationResult:
     """Validate the observed information (Hessian) matrix ∇²ℓ(θ̂).
 
@@ -1697,7 +1640,6 @@ def validate_hessian(hessian: NDArray) -> ValidationResult:
     checks.append(_validate_hess_condition(hessian))
 
     return _build_generic_result(checks)
-
 
 def validate_trace(
     trace: list[OptimizationTraceEntry],

@@ -64,7 +64,6 @@ Public API  (5 functions — everything else is private)
     covariance(ctx)              → NDArray[np.float64] | None
     derivatives(ctx)             → DerivativeResult
 
-Author  : Abhi  (Person 1 — Reliability & Data, GUHYA Project)
 Target  : IDSCS 2026 / Springer LNNS
 Version : 5.2.0
 """
@@ -79,7 +78,6 @@ from numpy.typing import NDArray
 
 from . import config
 from .models import DerivativeResult, LikelihoodContext
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  SECTION 1 — INPUT VALIDATION                                         ║
@@ -109,7 +107,6 @@ def _validate_context(ctx: LikelihoodContext) -> None:
             "derivatives: context has n = 0 observations."
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  SECTION 2 — GRADIENT  ∇ℓ(β, η)                                       ║
 # ║                                                                         ║
@@ -132,7 +129,6 @@ def _gradient_beta(ctx: LikelihoodContext) -> float:
         - ctx.sum_x_beta_log_x
     )
 
-
 def _gradient_eta(ctx: LikelihoodContext) -> float:
     """Partial derivative ∂ℓ/∂η.
 
@@ -142,7 +138,6 @@ def _gradient_eta(ctx: LikelihoodContext) -> float:
     Uses cached:  beta, eta, sum_x_beta, r
     """
     return (ctx.beta / ctx.eta) * (ctx.sum_x_beta - ctx.r)
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  SECTION 3 — HESSIAN  ∇²ℓ(β, η)                                       ║
@@ -161,7 +156,6 @@ def _hessian_bb(ctx: LikelihoodContext) -> float:
     """
     return -(ctx.r / (ctx.beta ** 2)) - ctx.sum_x_beta_log_x2
 
-
 def _hessian_be(ctx: LikelihoodContext) -> float:
     """Mixed partial ∂²ℓ/∂β∂η.
 
@@ -176,7 +170,6 @@ def _hessian_be(ctx: LikelihoodContext) -> float:
         - ctx.r
     )
 
-
 def _hessian_ee(ctx: LikelihoodContext) -> float:
     """Second partial ∂²ℓ/∂η².
 
@@ -188,7 +181,6 @@ def _hessian_ee(ctx: LikelihoodContext) -> float:
     return (ctx.beta / (ctx.eta ** 2)) * (
         ctx.r - (1.0 + ctx.beta) * ctx.sum_x_beta
     )
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  SECTION 4 — OBSERVED FISHER INFORMATION & COVARIANCE                  ║
@@ -262,7 +254,6 @@ def _compute_covariance(
 
     return cov, (se_beta, se_eta)
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  PUBLIC API                                                             ║
 # ║                                                                         ║
@@ -301,7 +292,6 @@ def gradient(ctx: LikelihoodContext) -> NDArray[np.float64]:
         dtype=np.float64,
     )
 
-
 def hessian(ctx: LikelihoodContext) -> NDArray[np.float64]:
     """Compute the Hessian matrix ∇²ℓ(β, η).
 
@@ -338,7 +328,6 @@ def hessian(ctx: LikelihoodContext) -> NDArray[np.float64]:
         dtype=np.float64,
     )
 
-
 def observed_information(ctx: LikelihoodContext) -> NDArray[np.float64]:
     """Compute the observed Fisher information matrix I(θ) = −H(θ).
 
@@ -370,7 +359,6 @@ def observed_information(ctx: LikelihoodContext) -> NDArray[np.float64]:
     """
     return -hessian(ctx)
 
-
 def covariance(ctx: LikelihoodContext) -> Optional[NDArray[np.float64]]:
     """Compute the estimated covariance matrix Cov(θ̂) = [−H(θ̂)]⁻¹.
 
@@ -396,7 +384,6 @@ def covariance(ctx: LikelihoodContext) -> Optional[NDArray[np.float64]]:
     hess = hessian(ctx)
     cov, _ = _compute_covariance(hess)
     return cov
-
 
 def derivatives(ctx: LikelihoodContext) -> DerivativeResult:
     """Compute ALL derivative quantities: gradient, Hessian, and covariance.

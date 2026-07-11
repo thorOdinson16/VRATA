@@ -2,7 +2,6 @@ import numpy as np
 import csv
 from score_function import compute_score_function
 
-
 def newton_raphson_beta(
     failure_times,
     censored_times,
@@ -45,7 +44,6 @@ def newton_raphson_beta(
 
     raise RuntimeError(f"Newton-Raphson did not converge within {max_iter} iterations")
 
-
 def compute_eta(beta, failure_times, censored_times):
     """
     Closed-form eta given converged beta:
@@ -56,7 +54,6 @@ def compute_eta(beta, failure_times, censored_times):
     S1 = np.sum(all_times ** beta)
     eta = (S1 / n_f) ** (1.0 / beta)
     return eta
-
 
 if __name__ == "__main__":
     failure_times = []

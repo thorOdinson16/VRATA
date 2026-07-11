@@ -65,7 +65,6 @@ class PartitionConfig:
 
     hard_fail_on_violation: bool = False  # True -> raise; False -> log + continue
 
-
 # --------------------------------------------------------------------------
 # 2. Operator state
 # --------------------------------------------------------------------------
@@ -96,7 +95,6 @@ class OperatorState:
             new.components[col] = new.components.get(col, 0.0) + row.get(col, 0.0)
         return new
 
-
 # --------------------------------------------------------------------------
 # 3. Turbine profile construction
 # --------------------------------------------------------------------------
@@ -120,7 +118,6 @@ def build_turbine_profiles(df: pd.DataFrame) -> tuple[pd.DataFrame, List[str]]:
     component_cols = comp_counts.columns.tolist() if not comp_counts.empty else []
     return profile, component_cols
 
-
 # --------------------------------------------------------------------------
 # 4. Component rarity (Problem 6)
 # --------------------------------------------------------------------------
@@ -142,7 +139,6 @@ def compute_rarity_priority(profile: pd.DataFrame, component_cols: List[str], ep
     rarity_priority = (profile[component_cols] * inverse_frequency).sum(axis=1)
     return rarity_priority
 
-
 # --------------------------------------------------------------------------
 # 5. Multi-objective scoring (Problems 1-4)
 # --------------------------------------------------------------------------
@@ -153,7 +149,6 @@ def _normalized_variance(values: List[float], eps: float) -> float:
     mean = arr.mean()
     var = arr.var()  # population variance
     return var / (mean ** 2 + eps)
-
 
 def score_candidate(
     candidate_states: Dict[str, OperatorState],
@@ -192,7 +187,6 @@ def score_candidate(
         + cfg.w_components * var_components
     )
     return score
-
 
 # --------------------------------------------------------------------------
 # 6. Core partitioning algorithm
@@ -250,7 +244,6 @@ def stratified_partition(cfg: PartitionConfig = PartitionConfig()) -> None:
 
     _export_all(assignment_df, report_df, metrics, cfg)
 
-
 # --------------------------------------------------------------------------
 # 7. Assignment / report / metrics construction
 # --------------------------------------------------------------------------
@@ -262,7 +255,6 @@ def _build_assignment_df(operators: Dict[str, OperatorState]) -> pd.DataFrame:
         for t_id in op.turbines
     ]
     return pd.DataFrame(records)
-
 
 def _balance_stats(values: List[float]) -> Dict[str, float]:
     arr = np.array(values, dtype=float)
@@ -280,7 +272,6 @@ def _balance_stats(values: List[float]) -> Dict[str, float]:
         "max": float(arr.max()),
         "range": float(arr.max() - arr.min()),
     }
-
 
 def _build_report_and_metrics(
     operators: Dict[str, OperatorState],
@@ -327,7 +318,6 @@ def _build_report_and_metrics(
     print("=" * 80 + "\n")
 
     return report_df, metrics
-
 
 # --------------------------------------------------------------------------
 # 8. Statistical validation (Problem 10) - fail loudly, but report all violations
@@ -376,7 +366,6 @@ def _run_statistical_validation(operators: Dict[str, OperatorState], cfg: Partit
     else:
         logger.info("Statistical validation PASSED: all balance tolerances satisfied.")
 
-
 # --------------------------------------------------------------------------
 # 9. Export (Problems 8 & 9)
 # --------------------------------------------------------------------------
@@ -423,7 +412,6 @@ def _export_all(
 
     logger.info("Exported:\n  %s\n  %s\n  %s\n  %s",
                 assignment_path, report_path, metrics_path, metadata_path)
-
 
 if __name__ == "__main__":
     stratified_partition(PartitionConfig())

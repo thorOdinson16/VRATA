@@ -24,3 +24,20 @@ SciPy eta (scale):  979.2664
 
 Your solver  -> beta: 1.4933   eta: 979.2664
 True values  -> beta: 2.0000   eta: 800.0000
+
+python numerical_methods/solver/load_real_operator_data.py 
+Operator A: 13 failures, 7 censored
+Failure times range: [8681.0, 9379.0]
+Censored times range: [9133.7, 11025.7]
+python numerical_methods/solver/validate_against_real_data.py 
+Implemented solver  -> beta: 12.7273   eta: 9755.4498
+Iterations: 8
+
+python numerical_methods/solver/compare_with_scipy_solver.py 
+Dataset: n=20, r=13 failures
+Censoring fraction: 35.0%
+
+Reliability Estimation Module's SciPy solver -> beta: 12.7273   eta: 9755.4499
+Converged: True
+Iterations: 20
+Log-likelihood: -110.5588

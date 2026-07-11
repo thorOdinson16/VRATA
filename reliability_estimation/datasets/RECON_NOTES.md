@@ -162,7 +162,7 @@ Approximate column counts:
 
 This confirms that feature spaces are not directly compatible across farms.
 
-For the Person 1 baseline implementation, these telemetry variables will not be harmonized because they are not required for censored Weibull estimation.
+For the Reliability Estimation baseline implementation, these telemetry variables will not be harmonized because they are not required for censored Weibull estimation.
 
 ---
 
@@ -197,7 +197,7 @@ Large numbers of zero values exist within SCADA sensor measurements, particularl
 
 These zeros are consistent with the CARE documentation describing anonymized SCADA measurements and operational logging.
 
-Since Person 1's implementation excludes telemetry from the reliability estimation pipeline, these values do not affect Weibull parameter estimation.
+Since the Reliability Estimation module's implementation excludes telemetry from the reliability estimation pipeline, these values do not affect Weibull parameter estimation.
 
 ---
 
@@ -249,9 +249,9 @@ These variables form the sufficient statistics required for censored Weibull Max
 
 ---
 
-# 12. Implications for Person 1
+# 12. Implications for Reliability Estimation
 
-The reconnaissance confirms that the CARE dataset fully supports the responsibilities assigned to Person 1.
+The reconnaissance confirms that the CARE dataset fully supports the responsibilities assigned to Reliability Estimation.
 
 The implementation pipeline will therefore consist of:
 
@@ -296,5 +296,4 @@ No telemetry preprocessing, feature engineering, or cross-farm feature alignment
 These tasks are intentionally excluded because they do not contribute to the mathematical formulation of centralized censored Weibull Maximum Likelihood Estimation.
 
 ---
-
 

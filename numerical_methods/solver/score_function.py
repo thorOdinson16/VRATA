@@ -25,7 +25,6 @@ def compute_score_function(beta, failure_times, censored_times):
 
     return f_beta, {"S1": S1, "S2": S2, "S3": S3, "n_f": n_f}
 
-
 if __name__ == "__main__":
     import csv
 
