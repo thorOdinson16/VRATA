@@ -64,7 +64,6 @@ Public API  (5 functions — everything else is private)
     covariance(ctx)              → NDArray[np.float64] | None
     derivatives(ctx)             → DerivativeResult
 
-Target  : IDSCS 2026 / Springer LNNS
 Version : 5.2.0
 """
 

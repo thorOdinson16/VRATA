@@ -42,8 +42,6 @@ Independence assumption:
     the same unit violate renewal independence and are therefore excluded from
     the MLE sample; they are preserved in an audit file so the transformation
     is fully reproducible.
-
-Target : IDSCS 2026 / Springer LNNS
 """
 
 import json

@@ -42,7 +42,6 @@ Why This Matters for Orchestration & Evaluation (Evaluation)
   Orchestration & Evaluation only needs FitResult.  Everything required for plots,
   manifest, tables, and the paper already exists inside that object.
 
-Target  : IDSCS 2026 / Springer LNNS
 Version : 5.1.0
 """
 

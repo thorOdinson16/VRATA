@@ -42,7 +42,6 @@ Design Decisions
 
 • All tolerance fields carry explicit units in their docstring.
 
-Target  : IDSCS 2026 / Springer LNNS
 Version : 5.0.0
 """
 

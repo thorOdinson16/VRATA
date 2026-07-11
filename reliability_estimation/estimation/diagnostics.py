@@ -140,10 +140,6 @@ Example
 >>> cd = diagnostics.DiagnosticEngine.compute_covariance(H, cov)
 >>> sd = diagnostics.DiagnosticEngine.compute_information_criteria(ll, dataset)
 >>> print(f"AIC={sd.aic:.2f}  BIC={sd.bic:.2f}")
-
-Author  : Abhi  (Person 1 — Reliability & Data, GUHYA Project)
-Target  : IDSCS 2026 / Springer LNNS
-Version : 2.0.0
 """
 
 from __future__ import annotations
