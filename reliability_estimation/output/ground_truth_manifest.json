@@ -1,0 +1,268 @@
+{
+  "metadata": {
+    "config_hash": "a3c594783b89a8aa02a1d3557fc5656f30d5fcd7056b2c2a612c0495afcaa953",
+    "dataset_name": "Phase5_Weibull_MLE",
+    "engine_name": "VRATA-MLE",
+    "engine_version": "5.0.0",
+    "generated_at_utc": "2026-07-11T14:17:17.571294+00:00",
+    "hostname": "LAPTOP-D2KEBFN1",
+    "manifest_version": "1.0.0",
+    "n_entries": 3,
+    "numpy_version": "2.5.1",
+    "os_platform": "Windows-11-10.0.26200-SP0",
+    "pipeline_version": "3.12.6",
+    "project": "GUHYA / VRATA — Federated Wind-Turbine Reliability",
+    "python_version": "3.12.6 (tags/v3.12.6:a4a2d2b, Sep  6 2024, 20:11:23) [MSC v.1940 64 bit (AMD64)]",
+    "repository": "2aca3ba",
+    "schema_version": "2.0.0",
+    "scipy_version": "1.18.0"
+  },
+  "results": [
+    {
+      "agreement_status": "pass",
+      "beta": 12.72728846,
+      "ci_beta": [
+        8.913572,
+        18.172722
+      ],
+      "ci_eta": [
+        9347.2088,
+        10181.5209
+      ],
+      "component": "pooled",
+      "converged": true,
+      "diagnostics": {
+        "estimate": {
+          "beta": 12.72728846,
+          "ci_beta": [
+            8.913572,
+            18.172722
+          ],
+          "ci_eta": [
+            9347.2088,
+            10181.5209
+          ],
+          "eta": 9755.4499,
+          "standard_errors": [
+            2.312859,
+            212.773832
+          ],
+          "within_bounds": true
+        },
+        "goodness_of_fit": {
+          "anderson_darling_critical": null,
+          "anderson_darling_statistic": 2.808166,
+          "ks_p_value": 0.000372,
+          "ks_passed": false,
+          "ks_statistic": 0.545522
+        },
+        "hessian_diagnostics": {
+          "condition_number": 8478.0356,
+          "determinant": 4.14e-06,
+          "is_ill_conditioned": false,
+          "is_negative_definite": true,
+          "is_positive_definite": false,
+          "is_singular": false,
+          "is_symmetric": true,
+          "maximum_eigenvalue": -2.209e-05,
+          "minimum_eigenvalue": -0.18726591,
+          "rank": 2,
+          "reciprocal_condition": 0.0001179519,
+          "spectral_radius": 0.18726591,
+          "symmetry_error": 0.0
+        },
+        "information_criteria": {
+          "aic": 225.1177,
+          "bic": 227.1091,
+          "log_likelihood": -110.55882744,
+          "n_observations": 20,
+          "n_parameters": 2
+        }
+      },
+      "eta": 9755.4499,
+      "log_likelihood": -110.55882744,
+      "metadata": {
+        "engine": "VRATA-MLE",
+        "engine_version": "5.0.0",
+        "estimation_method": "Maximum Likelihood Estimation",
+        "manifest_version": "1.0.0",
+        "primary_solver": "scipy",
+        "source_file": "operator_a_survival.parquet"
+      },
+      "n_failures": 13,
+      "n_observations": 20,
+      "operator": "Operator_A",
+      "solver": "scipy",
+      "standard_errors": [
+        2.312859,
+        212.773832
+      ]
+    },
+    {
+      "agreement_status": "pass",
+      "beta": 24.7582534,
+      "ci_beta": [
+        17.374511,
+        35.279906
+      ],
+      "ci_eta": [
+        9406.8491,
+        9848.5056
+      ],
+      "component": "pooled",
+      "converged": true,
+      "diagnostics": {
+        "estimate": {
+          "beta": 24.7582534,
+          "ci_beta": [
+            17.374511,
+            35.279906
+          ],
+          "ci_eta": [
+            9406.8491,
+            9848.5056
+          ],
+          "eta": 9625.1445,
+          "standard_errors": [
+            4.473679,
+            112.659682
+          ],
+          "within_bounds": true
+        },
+        "goodness_of_fit": {
+          "anderson_darling_critical": null,
+          "anderson_darling_statistic": 1.229133,
+          "ks_p_value": 0.042821,
+          "ks_passed": false,
+          "ks_statistic": 0.383229
+        },
+        "hessian_diagnostics": {
+          "condition_number": 639.0893,
+          "determinant": 3.97e-06,
+          "is_ill_conditioned": false,
+          "is_negative_definite": true,
+          "is_positive_definite": false,
+          "is_singular": false,
+          "is_symmetric": true,
+          "maximum_eigenvalue": -7.879e-05,
+          "minimum_eigenvalue": -0.05035229,
+          "rank": 2,
+          "reciprocal_condition": 0.0015647265,
+          "spectral_radius": 0.05035229,
+          "symmetry_error": 0.0
+        },
+        "information_criteria": {
+          "aic": 190.9073,
+          "bic": 192.8988,
+          "log_likelihood": -93.45367184,
+          "n_observations": 20,
+          "n_parameters": 2
+        }
+      },
+      "eta": 9625.1445,
+      "log_likelihood": -93.45367184,
+      "metadata": {
+        "engine": "VRATA-MLE",
+        "engine_version": "5.0.0",
+        "estimation_method": "Maximum Likelihood Estimation",
+        "manifest_version": "1.0.0",
+        "primary_solver": "scipy",
+        "source_file": "operator_b_survival.parquet"
+      },
+      "n_failures": 12,
+      "n_observations": 20,
+      "operator": "Operator_B",
+      "solver": "scipy",
+      "standard_errors": [
+        4.473679,
+        112.659682
+      ]
+    },
+    {
+      "agreement_status": "pass",
+      "beta": 17.68554532,
+      "ci_beta": [
+        12.145622,
+        25.752367
+      ],
+      "ci_eta": [
+        9551.8875,
+        10160.6499
+      ],
+      "component": "pooled",
+      "converged": true,
+      "diagnostics": {
+        "estimate": {
+          "beta": 17.68554532,
+          "ci_beta": [
+            12.145622,
+            25.752367
+          ],
+          "ci_eta": [
+            9551.8875,
+            10160.6499
+          ],
+          "eta": 9851.5676,
+          "standard_errors": [
+            3.390805,
+            155.274673
+          ],
+          "within_bounds": true
+        },
+        "goodness_of_fit": {
+          "anderson_darling_critical": null,
+          "anderson_darling_statistic": 1.386343,
+          "ks_p_value": 0.110111,
+          "ks_passed": true,
+          "ks_statistic": 0.320151
+        },
+        "hessian_diagnostics": {
+          "condition_number": 2118.2182,
+          "determinant": 3.64e-06,
+          "is_ill_conditioned": false,
+          "is_negative_definite": true,
+          "is_positive_definite": false,
+          "is_singular": false,
+          "is_symmetric": true,
+          "maximum_eigenvalue": -4.148e-05,
+          "minimum_eigenvalue": -0.08785518,
+          "rank": 2,
+          "reciprocal_condition": 0.0004720949,
+          "spectral_radius": 0.08785518,
+          "symmetry_error": 0.0
+        },
+        "information_criteria": {
+          "aic": 215.3497,
+          "bic": 217.3411,
+          "log_likelihood": -105.67483381,
+          "n_observations": 20,
+          "n_parameters": 2
+        }
+      },
+      "eta": 9851.5676,
+      "log_likelihood": -105.67483381,
+      "metadata": {
+        "engine": "VRATA-MLE",
+        "engine_version": "5.0.0",
+        "estimation_method": "Maximum Likelihood Estimation",
+        "manifest_version": "1.0.0",
+        "primary_solver": "scipy",
+        "source_file": "operator_c_survival.parquet"
+      },
+      "n_failures": 13,
+      "n_observations": 20,
+      "operator": "Operator_C",
+      "solver": "scipy",
+      "standard_errors": [
+        3.390805,
+        155.274673
+      ]
+    }
+  ],
+  "summary": {
+    "generated_at": "2026-07-11T14:17:17.571294+00:00",
+    "n_converged": 3,
+    "n_entries": 3,
+    "n_failed": 0
+  }
+}

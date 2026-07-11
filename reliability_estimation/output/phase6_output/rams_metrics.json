@@ -1,0 +1,76 @@
+{
+  "metadata": {
+    "rams_version": "1.0.0",
+    "generated_at": "2026-07-11T15:26:02.818956+00:00",
+    "manifest_source": "ground_truth_manifest.json",
+    "mission_times_hours": [
+      8760.0
+    ],
+    "ci_level": 0.95,
+    "curve_points": 100,
+    "use_full_covariance": true,
+    "n_entries": 3
+  },
+  "results": [
+    {
+      "operator": "Operator_A",
+      "component": "pooled",
+      "beta": 12.72728846,
+      "eta_hours": 9755.4499,
+      "n_observations": 20,
+      "n_failures": 13,
+      "converged": true,
+      "mission_time_hours": 8760.0,
+      "mttf_hours": 9368.62,
+      "mttf_ci_lower": 8959.93,
+      "mttf_ci_upper": 9795.96,
+      "mtbf_hours": 9368.62,
+      "characteristic_life_h": 9755.45,
+      "reliability": 0.77557739,
+      "failure_probability": 0.22442261,
+      "hazard_rate_per_hour": 0.000369247559,
+      "cumulative_hazard": 0.25414751,
+      "mission_reliability": 0.77557739
+    },
+    {
+      "operator": "Operator_B",
+      "component": "pooled",
+      "beta": 24.7582534,
+      "eta_hours": 9625.1445,
+      "n_observations": 20,
+      "n_failures": 12,
+      "converged": true,
+      "mission_time_hours": 8760.0,
+      "mttf_hours": 9415.72,
+      "mttf_ci_lower": 9191.66,
+      "mttf_ci_upper": 9645.25,
+      "mtbf_hours": 9415.72,
+      "characteristic_life_h": 9625.14,
+      "reliability": 0.90744696,
+      "failure_probability": 0.09255304,
+      "hazard_rate_per_hour": 0.000274489221,
+      "cumulative_hazard": 0.09712016,
+      "mission_reliability": 0.90744696
+    },
+    {
+      "operator": "Operator_C",
+      "component": "pooled",
+      "beta": 17.68554532,
+      "eta_hours": 9851.5676,
+      "n_observations": 20,
+      "n_failures": 13,
+      "converged": true,
+      "mission_time_hours": 8760.0,
+      "mttf_hours": 9559.66,
+      "mttf_ci_lower": 9253.19,
+      "mttf_ci_upper": 9876.29,
+      "mtbf_hours": 9559.66,
+      "characteristic_life_h": 9851.57,
+      "reliability": 0.88221583,
+      "failure_probability": 0.11778417,
+      "hazard_rate_per_hour": 0.000253005339,
+      "cumulative_hazard": 0.12531854,
+      "mission_reliability": 0.88221583
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "agreement_tolerance": 0.0001,
+  "n_pairs_checked": 3,
+  "n_pairs_passed": 3,
+  "pass_rate": 1.0,
+  "entries": [
+    {
+      "operator": "Operator_A",
+      "component": "pooled",
+      "passed": true,
+      "beta_difference": 1.9e-07,
+      "eta_difference": 0.0,
+      "relative_beta_error": 1e-08,
+      "relative_eta_error": 0.0,
+      "ll_difference": 0.0,
+      "details": {
+        "beta_absolute": true,
+        "eta_absolute": true,
+        "relative_error": true,
+        "log_likelihood": true
+      }
+    },
+    {
+      "operator": "Operator_B",
+      "component": "pooled",
+      "passed": true,
+      "beta_difference": 4.09e-06,
+      "eta_difference": 0.0,
+      "relative_beta_error": 1.7e-07,
+      "relative_eta_error": 0.0,
+      "ll_difference": 0.0,
+      "details": {
+        "beta_absolute": true,
+        "eta_absolute": true,
+        "relative_error": true,
+        "log_likelihood": true
+      }
+    },
+    {
+      "operator": "Operator_C",
+      "component": "pooled",
+      "passed": true,
+      "beta_difference": 5.2e-07,
+      "eta_difference": 0.0,
+      "relative_beta_error": 3e-08,
+      "relative_eta_error": 0.0,
+      "ll_difference": 0.0,
+      "details": {
+        "beta_absolute": true,
+        "eta_absolute": true,
+        "relative_error": true,
+        "log_likelihood": true
+      }
+    }
+  ]
+}
