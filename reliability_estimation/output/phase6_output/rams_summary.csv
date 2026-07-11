@@ -1,0 +1,2 @@
+Operator,Component,β,η (h),MTTF (h),MTTF CI Lo (h),MTTF CI Hi (h),R(Tm),F(Tm),h(Tm) /h,H(Tm),Observations,Failures,Censoring %,Converged
+Operator_C,pooled,17.6855,9851.6,9559.7,9253.2,9876.3,0.882216,0.117784,2.5301e-04,0.125319,20,13,35.0,True

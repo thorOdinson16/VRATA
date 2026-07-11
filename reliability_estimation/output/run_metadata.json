@@ -1,0 +1,38 @@
+{
+  "timestamp_utc": "2026-07-11T14:17:17.631071+00:00",
+  "engine_name": "VRATA-MLE",
+  "engine_version": "5.0.0",
+  "cli_args": {
+    "data_dir": null,
+    "output_dir": null,
+    "fit_by_component": false,
+    "pooled": false,
+    "operators": null,
+    "components": null,
+    "solver": "both",
+    "quiet": false,
+    "fail_fast": false
+  },
+  "resolved_config": {
+    "data_dir": "c:\\Users\\Abhijnan B C\\Downloads\\VRATA\\VRATA\\data\\processed",
+    "output_dir": "c:\\Users\\Abhijnan B C\\Downloads\\VRATA\\VRATA\\reliability_estimation\\output",
+    "run_scipy": true,
+    "run_newton": true,
+    "primary_solver": "scipy",
+    "fit_by_component": false,
+    "pooled": false,
+    "run_diagnostics": true,
+    "run_comparison": true,
+    "agreement_tolerance": 0.0001,
+    "operators": null,
+    "components": null,
+    "verbose": true,
+    "fail_fast": false
+  },
+  "environment": {
+    "python_version": "3.12.6",
+    "platform": "Windows-11-10.0.26200-SP0",
+    "numpy_version": "2.5.1"
+  },
+  "wall_clock_seconds": 0.199
+}

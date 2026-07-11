@@ -1,0 +1,12 @@
+{
+  "engine": "VRATA-MLE",
+  "engine_version": "5.0.0",
+  "n_datasets": 3,
+  "n_components": 3,
+  "n_operators": 3,
+  "total_runtime_seconds": 0.16,
+  "n_success": 3,
+  "n_failed": 0,
+  "n_warnings": 0,
+  "success_rate": 1.0
+}
