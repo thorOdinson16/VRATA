@@ -50,7 +50,6 @@ Public API  (4 functions — everything else is private)
     log_likelihood_from_context(ctx)              → LikelihoodResult
     negative_log_likelihood(dataset, beta, eta)   → float
 
-Target  : IDSCS 2026 / Springer LNNS
 Version : 5.2.0
 """
 

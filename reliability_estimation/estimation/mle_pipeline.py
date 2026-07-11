@@ -171,12 +171,8 @@ class PipelineConfig:
         When False, collect failures and continue.
     """
 
-    data_dir: Path = Path(
-        r"c:\Users\Abhijnan B C\Downloads\VRATA\VRATA\data\processed"
-    )
-    output_dir: Path = Path(
-        r"c:\Users\Abhijnan B C\Downloads\VRATA\VRATA\reliability_estimation\output"
-    )
+    data_dir: Path = Path(__file__).resolve().parents[2] / "data" / "processed"
+    output_dir: Path = Path(__file__).resolve().parents[2] / "reliability_estimation" / "output"
     run_scipy: bool = True
     run_newton: bool = True
     primary_solver: SolverName = SolverName.SCIPY

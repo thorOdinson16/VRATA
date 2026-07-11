@@ -42,7 +42,6 @@ Public API  (6 functions — everything else is private)
   validate_hessian(hessian)             → ValidationResult
   validate_trace(trace)                 → ValidationResult
 
-Target  : IDSCS 2026 / Springer LNNS
 Version : 5.1.0
 """
 

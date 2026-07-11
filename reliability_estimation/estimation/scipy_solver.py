@@ -53,7 +53,6 @@ Public API
     SciPySolver(dataset).fit()    → SolverResult
     fit_dataset(dataset)          → SolverResult   (convenience)
 
-Target  : IDSCS 2026 / Springer LNNS
 Version : 5.2.0
 """
 

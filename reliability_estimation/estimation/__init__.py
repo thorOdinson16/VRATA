@@ -21,8 +21,6 @@ Module Index
   manifest.py        Ground-truth manifest construction
   report.py          Markdown / LaTeX report generation
   mle_pipeline.py    Pipeline orchestration
-
-Target  : IDSCS 2026 / Springer LNNS
 """
 
 from .config import (

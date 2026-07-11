@@ -33,8 +33,6 @@ Solver strategy
   7. Return SolverResult with full diagnostics.
   8. Pipeline owns: restart logic, comparison with other solvers, reproducibility metadata.
 
-Author  : Abhi (Person 1 — Reliability & Data, GUHYA Project)
-Target  : IDSCS 2026 / Springer LNNS
 Version : 2.0.0
 """
 
