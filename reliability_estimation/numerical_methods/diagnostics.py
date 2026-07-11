@@ -244,3 +244,152 @@ def verify_convergence(diag_result: DiagnosticResult,
     reason_str = "; ".join(reasons) if reasons else "All convergence checks passed"
     
     return is_valid, reason_str
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# DIAGNOSTIC ENGINE  — Priority 13
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class DiagnosticEngine:
+    """
+    Centralised computation of all diagnostic quantities for solvers.  Priority 13.
+
+    Every number in the solver that characterises solver health passes
+    through here.  Eliminates redundant, scattered calls to norm(),
+    covariance(), eigvalsh(), etc.
+
+    This class is designed to be used by both scipy_solver and newton_solver
+    to ensure consistent diagnostics across all solvers.
+    """
+
+    @staticmethod
+    def gradient_norm(grad: np.ndarray) -> float:
+        """Euclidean norm of gradient vector."""
+        return float(np.linalg.norm(grad))
+
+    @staticmethod
+    def step_norm(step: np.ndarray) -> float:
+        """Euclidean norm of step vector."""
+        return float(np.linalg.norm(step))
+
+    @staticmethod
+    def relative_ll_improvement(ll_new: float, ll_old: float) -> float:
+        """Relative improvement in ℓ — convergence criterion 3."""
+        eps = 1e-12
+        return abs(ll_new - ll_old) / (abs(ll_old) + eps)
+
+    @staticmethod
+    def relative_param_change(
+        beta_new: float, eta_new: float,
+        beta_old: float, eta_old: float,
+    ) -> float:
+        """max(|Δβ|/|β|, |Δη|/|η|) — convergence criterion 4."""
+        eps = 1e-12
+        d_beta = abs(beta_new - beta_old) / (abs(beta_old) + eps)
+        d_eta  = abs(eta_new  - eta_old)  / (abs(eta_old)  + eps)
+        return float(max(d_beta, d_eta))
+
+    @staticmethod
+    def covariance(raw_context) -> Optional[np.ndarray]:
+        """Compute covariance from raw context (imports at use-time to avoid circular deps)."""
+        from reliability_estimation.estimation import derivatives
+        return derivatives.covariance(raw_context)
+
+    @staticmethod
+    def standard_errors(cov: np.ndarray) -> tuple[float, float]:
+        """Standard errors from covariance diagonal."""
+        se_beta = float(np.sqrt(max(cov[0, 0], 0.0)))
+        se_eta  = float(np.sqrt(max(cov[1, 1], 0.0)))
+        return se_beta, se_eta
+
+    @staticmethod
+    def hessian_diagnostics(H: np.ndarray):
+        """
+        Full Hessian quality report.  Priority 3.
+
+        Checks
+        ------
+        1. Symmetry  — max element of |H − Hᵀ|.
+        2. Determinant — scalar; near-zero flags near-singularity.
+        3. Condition number — σ_max / σ_min via np.linalg.cond.
+        4. Eigenvalues — must all be negative for ℓ to be concave at this point.
+        """
+        from reliability_estimation.estimation.config import (
+            HESSIAN_SYMMETRY_TOL, HESSIAN_CONDITION_THRESHOLD, HESSIAN_SINGULARITY_THRESHOLD
+        )
+        from reliability_estimation.estimation.models import HessianDiagnostics
+
+        sym_err = float(np.max(np.abs(H - H.T)))
+        is_sym  = sym_err < HESSIAN_SYMMETRY_TOL
+        det     = float(np.linalg.det(H))
+
+        if np.all(np.isfinite(H)):
+            cond = float(np.linalg.cond(H))
+        else:
+            cond = np.inf
+
+        try:
+            eigvals = np.linalg.eigvalsh(H)
+            min_eig = float(eigvals.min())
+            max_eig = float(eigvals.max())
+        except np.linalg.LinAlgError:
+            min_eig = max_eig = float("nan")
+
+        is_neg_def  = (not np.isnan(min_eig)) and (min_eig < 0) and (max_eig < 0)
+        is_ill_cond = cond > HESSIAN_CONDITION_THRESHOLD
+        is_singular = abs(det) < HESSIAN_SINGULARITY_THRESHOLD
+
+        return HessianDiagnostics(
+            is_symmetric=is_sym,
+            symmetry_error=sym_err,
+            determinant=det,
+            condition_number=cond,
+            min_eigenvalue=min_eig,
+            max_eigenvalue=max_eig,
+            is_negative_definite=is_neg_def,
+            is_ill_conditioned=is_ill_cond,
+            is_singular=is_singular,
+        )
+
+    @staticmethod
+    def dataset_hash(dataset) -> str:
+        """SHA-256 prefix of (T, δ) byte content — Priority 14."""
+        import hashlib
+        h = hashlib.sha256()
+        h.update(np.asarray(dataset.T).tobytes())
+        h.update(np.asarray(dataset.delta).tobytes())
+        return h.hexdigest()[:16]
+
+    @staticmethod
+    def config_hash() -> str:
+        """SHA-256 prefix of config.py source text — Priority 14."""
+        import hashlib
+        import inspect
+        from reliability_estimation.estimation import config
+        src = inspect.getsource(config)
+        return hashlib.sha256(src.encode()).hexdigest()[:16]
+
+    @staticmethod
+    def reproducibility_metadata(dataset) -> dict:
+        """
+        Capture the full computational context for the Springer appendix.
+        Priority 14.
+        """
+        import sys
+        from datetime import datetime, timezone
+        try:
+            import scipy as _scipy
+            scipy_ver = _scipy.__version__
+        except ImportError:
+            scipy_ver = "not_installed"
+
+        return {
+            "python_version" : sys.version,
+            "numpy_version"  : np.__version__,
+            "scipy_version"  : scipy_ver,
+            "generated_at"   : datetime.now(timezone.utc).isoformat(),
+            "dataset_hash"   : DiagnosticEngine.dataset_hash(dataset),
+            "config_hash"    : DiagnosticEngine.config_hash(),
+            "solver"         : "NewtonRaphson-v2.0.0",
+        }
+
