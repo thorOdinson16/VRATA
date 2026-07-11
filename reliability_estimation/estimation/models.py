@@ -78,6 +78,34 @@ class SolverName(Enum):
 
 
 @unique
+class TerminationReason(Enum):
+    """Rich, machine-readable termination taxonomy.
+
+    Replaces bare strings like "Maximum iterations" with typed, inspectable
+    enum members. Invaluable when aggregating solver results across operators
+    or when diagnosing convergence failures in the MPC audit.
+    """
+    GRADIENT_CONVERGENCE    = "gradient_norm < GRADIENT_TOL"
+    STEP_CONVERGENCE        = "step_norm < STEP_SIZE_MIN"
+    LIKELIHOOD_CONVERGENCE  = "relative_ll_improvement < LL_REL_TOL"
+    PARAMETER_CONVERGENCE   = "max_relative_param_change < PARAM_REL_TOL"
+    LINESEARCH_FAILURE      = "all_three_globalization_levels_exhausted"
+    SINGULAR_HESSIAN        = "abs_det_hessian_below_singularity_threshold"
+    ILL_CONDITIONED_HESSIAN = "hessian_condition_number_above_threshold"
+    NUMERICAL_OVERFLOW      = "non_finite_value_in_objective_or_derivatives"
+    PARAMETER_BOUND         = "parameters_clamped_at_boundary_after_overflow"
+    MAX_ITERATIONS          = "maximum_iterations_reached_without_convergence"
+
+
+@unique
+class DirectionMethod(Enum):
+    """Records which direction-computation method was used each iteration."""
+    NEWTON          = "newton"           # full Newton: solve (−H)p = g
+    DAMPED_NEWTON   = "damped_newton"    # Newton with reduced initial step
+    GRADIENT_ASCENT = "gradient_ascent"  # g / ‖g‖  (Hessian fallback)
+
+
+@unique
 class ValidationStatus(Enum):
     """Outcome of a dataset validation check.
 
@@ -878,6 +906,22 @@ class OptimizationTraceEntry:
     step_size : float
         Norm of the parameter update ||θ_{k+1} − θ_k||.
         0.0 for the initial iterate.
+    n_function_evaluations : int
+        Cumulative function evaluation count up to this iteration.
+    elapsed_time : float
+        Elapsed wall-clock time (seconds) since solver start.
+    condition_number : float
+        Hessian condition number κ(H) at this iteration (optional).
+    armijo_iterations : int
+        Number of line search bisections performed.
+    direction_method : str
+        Which direction method was used: "newton", "damped_newton", "gradient_ascent".
+    accepted : bool
+        Whether the step was accepted (True) or rejected/backtracked (False).
+    relative_ll_improvement : float
+        Relative improvement in log-likelihood: (ℓ_k - ℓ_{k-1}) / max(1, |ℓ_{k-1}|).
+    relative_parameter_change : float
+        Maximum relative parameter change: max(|Δβ|/β, |Δη|/η).
     """
 
     iteration: int
@@ -886,6 +930,14 @@ class OptimizationTraceEntry:
     log_likelihood: float
     gradient_norm: float
     step_size: float
+    n_function_evaluations: int = 0
+    elapsed_time: float = 0.0
+    condition_number: float = 0.0
+    armijo_iterations: int = 0
+    direction_method: str = "unknown"
+    accepted: bool = True
+    relative_ll_improvement: float = 0.0
+    relative_parameter_change: float = 0.0
 
     def __post_init__(self) -> None:
         if self.iteration < 0:
@@ -902,7 +954,277 @@ class OptimizationTraceEntry:
             "log_likelihood": round(self.log_likelihood, 8),
             "gradient_norm": round(self.gradient_norm, 10),
             "step_size": round(self.step_size, 10),
+            "n_function_evaluations": self.n_function_evaluations,
+            "elapsed_time": round(self.elapsed_time, 4),
+            "condition_number": round(self.condition_number, 4) if self.condition_number > 0 else None,
+            "armijo_iterations": self.armijo_iterations,
+            "direction_method": self.direction_method,
+            "accepted": self.accepted,
+            "relative_ll_improvement": round(self.relative_ll_improvement, 10),
+            "relative_parameter_change": round(self.relative_parameter_change, 10),
         }
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  7a :  AgreementResult                                       ║
+# ║                                                                         ║
+# ║  Typed result from solver comparison (e.g., Newton vs SciPy).           ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class AgreementResult:
+    """Agreement/disagreement between two solver results (typically Newton vs SciPy).
+
+    Attributes
+    ----------
+    beta_difference : float
+        |β₁ - β₂|
+    eta_difference : float
+        |η₁ - η₂|
+    ll_difference : float
+        |ℓ₁ - ℓ₂|
+    beta_rel_error : float
+        |β₁ - β₂| / max(|β₁|, |β₂|)
+    eta_rel_error : float
+        |η₁ - η₂| / max(|η₁|, |η₂|)
+    passed : bool
+        Whether agreement is within specified tolerances.
+    tolerance : float
+        Threshold used for comparison.
+    """
+    beta_difference: float
+    eta_difference: float
+    ll_difference: float
+    beta_rel_error: float
+    eta_rel_error: float
+    passed: bool
+    tolerance: float
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  7b :  ReproducibilityMetadata                               ║
+# ║                                                                         ║
+# ║  Reproducibility information for audit trails and verification.         ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class ReproducibilityMetadata:
+    """Reproducibility information for audit trails and verification.
+
+    Attributes
+    ----------
+    dataset_hash : str
+        SHA-256 hash of the survival data (time, event arrays).
+    config_hash : str
+        SHA-256 hash of all config.py parameters that affected this run.
+    engine_version : str
+        Version of the MLE engine (e.g., "5.0.0").
+    python_version : str
+        Python interpreter version.
+    scipy_version : str
+        SciPy version (if applicable).
+    numpy_version : str
+        NumPy version.
+    execution_timestamp : str
+        ISO 8601 timestamp of execution.
+    """
+    dataset_hash: str
+    config_hash: str
+    engine_version: str
+    python_version: str
+    scipy_version: Optional[str] = None
+    numpy_version: Optional[str] = None
+    execution_timestamp: Optional[str] = None
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  7c :  HessianDiagnostics                                    ║
+# ║                                                                         ║
+# ║  Full quality report for the Hessian at one (β, η) point.               ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class HessianDiagnostics:
+    """Full quality report for the Hessian at one (β, η) point.
+
+    Computed before every step so that poor conditioning is caught
+    before it propagates into a NaN search direction.
+
+    Attributes
+    ----------
+    is_symmetric : bool
+        Whether H ≈ Hᵀ within tolerance
+    symmetry_error : float
+        max |H - Hᵀ| element
+    determinant : float
+        det(H)
+    condition_number : float
+        σ_max / σ_min
+    min_eigenvalue : float
+        Minimum eigenvalue of H
+    max_eigenvalue : float
+        Maximum eigenvalue of H
+    is_negative_definite : bool
+        All eigenvalues < 0 (required at a maximum of ℓ)
+    is_ill_conditioned : bool
+        cond(H) > config.HESSIAN_CONDITION_THRESHOLD
+    is_singular : bool
+        |det(H)| < config.HESSIAN_SINGULARITY_THRESHOLD
+    """
+    is_symmetric: bool
+    symmetry_error: float
+    determinant: float
+    condition_number: float
+    min_eigenvalue: float
+    max_eigenvalue: float
+    is_negative_definite: bool
+    is_ill_conditioned: bool
+    is_singular: bool
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  7d :  StepAcceptanceMetrics                                 ║
+# ║                                                                         ║
+# ║  Per-step diagnostics for every accepted Newton step.                   ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class StepAcceptanceMetrics:
+    """Per-step diagnostics recorded for every accepted Newton step.
+
+    Attributes
+    ----------
+    predicted_improvement : float
+        c · α · ∇ℓᵀp (Armijo RHS)
+    actual_improvement : float
+        ℓ(x_new) − ℓ(x)
+    acceptance_ratio : float
+        actual / predicted (> 1 → super-linear progress)
+    step_length : float
+        ‖α · p‖₂
+    n_armijo_iterations : int
+        Bisections consumed
+    alpha_final : float
+        Step size that satisfied Armijo
+    direction_method : str
+        Which direction was ultimately accepted
+    accepted : bool
+        True (always True if stored; False rows go to failure path)
+    """
+    predicted_improvement: float
+    actual_improvement: float
+    acceptance_ratio: float
+    step_length: float
+    n_armijo_iterations: int
+    alpha_final: float
+    direction_method: str
+    accepted: bool
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  7e :  ObjectiveContext                                      ║
+# ║                                                                         ║
+# ║  Complete evaluation result at a single (β, η) point.                   ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class ObjectiveContext:
+    """Complete evaluation result at a single (β, η) point.
+
+    build_context() is called exactly once per (β, η); all requested
+    quantities (LL, grad, Hess) are derived from the same context object.
+    This struct is shared between Newton and SciPy paths.
+
+    Attributes
+    ----------
+    beta : float
+        Shape parameter
+    eta : float
+        Scale parameter
+    raw_context : Any
+        Opaque LikelihoodContext from likelihood.build_context()
+    log_likelihood : float
+        ℓ(β, η)
+    gradient : NDArray[np.float64] | None
+        ∇ℓ(β, η)
+    hessian : NDArray[np.float64] | None
+        H(β, η)
+    """
+    beta: float
+    eta: float
+    raw_context: Any
+    log_likelihood: float
+    gradient: Optional[NDArray[np.float64]] = None
+    hessian: Optional[NDArray[np.float64]] = None
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  7f :  SolverState                                           ║
+# ║                                                                         ║
+# ║  Complete solver state at one iteration.                                ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass
+class SolverState:
+    """Complete solver state at one iteration.
+
+    Eliminates the (beta, eta, ll, ctx, trace) floating-variable anti-pattern.
+    Every quantity the solver needs to decide its next action lives here.
+
+    Attributes
+    ----------
+    beta : float
+        Current shape parameter
+    eta : float
+        Current scale parameter
+    log_likelihood : float
+        ℓ(β, η) at current point
+    gradient : NDArray[np.float64]
+        ∇ℓ at current point
+    hessian : NDArray[np.float64]
+        H at current point
+    raw_context : Any
+        Opaque LikelihoodContext
+    iteration : int
+        Current iteration count
+    step_size : float
+        Norm of parameter change in this step
+    gradient_norm : float
+        ||∇ℓ||₂
+    n_function_evals : int
+        Cumulative function evaluations
+    elapsed_time : float
+        Wall-clock time in seconds
+    direction_method : str
+        Which direction method was used
+    termination_reason : str | None
+        If converged, which criterion triggered
+    covariance : NDArray[np.float64] | None
+        Estimated covariance (inverse Hessian)
+    acceptance_metrics : StepAcceptanceMetrics | None
+        Details of step acceptance
+    hessian_diagnostics : HessianDiagnostics | None
+        Hessian quality report
+    is_restart : bool
+        Whether this state is from a restart
+    """
+    beta: float
+    eta: float
+    log_likelihood: float
+    gradient: NDArray[np.float64]
+    hessian: NDArray[np.float64]
+    raw_context: Any
+    iteration: int
+    step_size: float
+    gradient_norm: float
+    n_function_evals: int
+    elapsed_time: float
+    direction_method: str
+    termination_reason: Optional[str]
+    covariance: Optional[NDArray[np.float64]] = None
+    acceptance_metrics: Optional[StepAcceptanceMetrics] = None
+    hessian_diagnostics: Optional[HessianDiagnostics] = None
+    is_restart: bool = False
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
@@ -1180,6 +1502,10 @@ class SolverResult:
     optimization: OptimizationMetadata
     log_likelihood: float
     inverse_hessian: Optional[NDArray[np.float64]] = None
+    agreement: Optional[AgreementResult] = None
+    reproducibility: Optional[ReproducibilityMetadata] = None
+    warnings: Optional[list[str]] = None
+    diagnostics: Optional[HessianDiagnostics] = None
 
     def __post_init__(self) -> None:
         if self.inverse_hessian is not None:

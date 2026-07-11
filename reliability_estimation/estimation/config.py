@@ -611,7 +611,123 @@ PARAMETER_BOUNDS: Final[tuple[tuple[float, float], tuple[float, float]]] = (
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
-# ║  MODULE SELF-TEST                                                        ║
+# ║  §10  NEWTON SOLVER PARAMETERS                                          ║
+# ║                                                                         ║
+# ║  Newton-Raphson specific: line search, Hessian diagnostics, convergence.║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+ARMIJO_C: Final[float] = 1e-4
+"""Sufficient-increase constant for Armijo backtracking.
+
+   Line search accepts step α if: ℓ(x + α·p) ≥ ℓ(x) + c·α·∇ℓᵀp
+   c = 1e-4 is the standard; smaller c (e.g., 1e-2) allows larger steps
+   but risks oscillation; larger c (e.g., 1e-1) forces small steps.
+
+   Reference: Nocedal & Wright (2006), Numerical Optimization, §3.1.
+"""
+
+LINESEARCH_REDUCTION: Final[float] = 0.5
+"""Step-halving factor in Armijo backtracking (α_{k+1} = reduction · α_k).
+
+   0.5 is standard; means each bisection halvesthe step.  Alternative: 0.1
+   for more aggressive reduction (more iterations, smaller steps).
+"""
+
+MAX_LINESEARCH_ITERATIONS: Final[int] = 20
+"""Maximum bisections per line search before declaring failure.
+
+   If 20 halvings don't find an accepted step, the search direction or
+   initial step size is likely pathological.  Solver falls back to
+   gradient ascent or restarts.
+"""
+
+DAMPED_NEWTON_INITIAL_ALPHA: Final[float] = 0.1
+"""Initial step size for damped Newton (Level 2 globalization).
+
+   When full Newton step (α=1) is rejected, try α=0.1 before backtracking.
+   Gives the solver a second chance without full line search.
+"""
+
+HESSIAN_SYMMETRY_TOL: Final[float] = 1e-10
+"""Tolerance for Hessian symmetry check: max|H - Hᵀ| ≤ tol.
+
+   If violated, Hessian is reported as asymmetric (likely a bug or
+   severe numerical error).  Solver falls back to gradient ascent.
+"""
+
+HESSIAN_CONDITION_THRESHOLD: Final[float] = 1e12
+"""Condition number threshold for declaring Hessian ill-conditioned.
+
+   κ(H) = σ_max / σ_min > 1e12 ⟹ parameters are highly correlated.
+   Solver issues a warning and may use damped Newton instead of full Newton.
+"""
+
+HESSIAN_SINGULARITY_THRESHOLD: Final[float] = 1e-15
+"""Determinant threshold for declaring Hessian singular.
+
+   |det(H)| < 1e-15 ⟹ Hessian is numerically singular.
+   Solver cannot invert; falls back to gradient ascent.
+"""
+
+LL_REL_TOL: Final[float] = 1e-9
+"""Relative log-likelihood improvement convergence criterion.
+
+   Solver declares convergence when:
+       [ℓ(θ_k) − ℓ(θ_{k-1})] / max(1, |ℓ(θ_{k-1})|) < LL_REL_TOL
+"""
+
+PARAM_REL_TOL: Final[float] = 1e-8
+"""Maximum relative parameter change for convergence.
+
+   Solver declares convergence when:
+       max(|Δβ|/β, |Δη|/η) < PARAM_REL_TOL
+"""
+
+MAX_RESTARTS: Final[int] = 1
+"""Maximum number of solver restarts after failure.
+
+   0 = no restart (fail immediately)
+   1 = one restart allowed (try again with damped Newton)
+   Never hardcode restart count; always read from config.
+"""
+
+ENABLE_RESTART: Final[bool] = True
+"""Whether automatic restart is enabled on convergence failure.
+
+   When False, solver returns immediately with failure status.
+   When True, solver attempts one restart with modified parameters.
+"""
+
+ENABLE_HESSIAN_DIAGNOSTICS: Final[bool] = True
+"""Whether to compute and log Hessian diagnostics before each step.
+
+   Slight performance cost; very useful for debugging convergence issues.
+   Set to False in high-throughput production runs if needed.
+"""
+
+ENABLE_REPRODUCIBILITY_METADATA: Final[bool] = True
+"""Whether to compute dataset hash, config hash, and reproducibility info.
+
+   Set to False to avoid hashing overhead in real-time systems.
+"""
+
+ENABLE_SCIPY_AGREEMENT_CHECK: Final[bool] = False
+"""Whether Newton solver compares with SciPy results (legacy feature).
+
+   DEPRECATED: Agreement checking should happen in pipeline, not solver.
+   Set to False; pipeline layer owns comparison logic.
+"""
+
+AGREEMENT_TOL: Final[float] = 1e-4
+"""Maximum acceptable difference between Newton and SciPy estimates.
+
+   |β_newton - β_scipy| ≤ tol AND |η_newton - η_scipy| ≤ tol
+   Used only if ENABLE_SCIPY_AGREEMENT_CHECK = True (deprecated).
+"""
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  §11  MODULE SELF-TEST                                                   ║
 # ║                                                                         ║
 # ║  Sanity checks run at import time.  If any assertion fails, the entire  ║
 # ║  pipeline halts immediately — fail fast, fail loud.                     ║
