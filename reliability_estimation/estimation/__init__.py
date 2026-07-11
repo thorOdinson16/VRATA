@@ -22,7 +22,6 @@ Module Index
   report.py          Markdown / LaTeX report generation
   mle_pipeline.py    Pipeline orchestration
 
-Author  : Abhi  (Person 1 — Reliability & Data, GUHYA Project)
 Target  : IDSCS 2026 / Springer LNNS
 """
 

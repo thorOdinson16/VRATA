@@ -42,7 +42,6 @@ Design Decisions
 
 • All tolerance fields carry explicit units in their docstring.
 
-Author  : Abhi  (Person 1 — Reliability & Data, GUHYA Project)
 Target  : IDSCS 2026 / Springer LNNS
 Version : 5.0.0
 """
@@ -55,12 +54,11 @@ from typing import Final
 
 import numpy as np
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  §1  EXPERIMENT METADATA                                                ║
 # ║                                                                         ║
 # ║  Allows every exported JSON, manifest entry, and report to identify     ║
-# ║  exactly which experiment generated it.  Person 4 (orchestration /      ║
+# ║  exactly which experiment generated it.  Orchestration & Evaluation (orchestration /      ║
 # ║  evaluation) stamps these into every output artifact.                   ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 
@@ -84,7 +82,6 @@ EXPERIMENT_NAME: Final[str] = "Phase5_Weibull_MLE"
 
 PROJECT_NAME: Final[str] = "GUHYA / VRATA — Federated Wind-Turbine Reliability"
 """Human-readable project descriptor for paper-facing exports."""
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  §2  NUMERICAL CONSTANTS                                                ║
@@ -143,7 +140,6 @@ RANDOM_SEED: Final[int] = 42
    constant — no magic numbers.
 """
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  §3  OPTIMIZATION PARAMETERS                                            ║
 # ║                                                                         ║
@@ -174,7 +170,6 @@ class InitialEtaPolicy(Enum):
     MEAN_LIFETIME = "mean_lifetime"
     MEDIAN_LIFETIME = "median_lifetime"
     PERCENTILE_63 = "percentile_63"
-
 
 INITIAL_BETA: Final[float] = 1.0
 """Initial shape parameter guess β₀.
@@ -269,7 +264,6 @@ FINITE_DIFFERENCE_STEP: Final[float] = 1e-7
    analytical formulae.
 """
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  §4  PARAMETER BOUNDS                                                   ║
 # ║                                                                         ║
@@ -316,12 +310,11 @@ ETA_MAX: Final[float] = 500_000.0
    catching runaway optimizers.
 """
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  §5  AGREEMENT TOLERANCES                                               ║
 # ║                                                                         ║
 # ║  Used by AgreementResult to decide whether SciPy and Newton solvers    ║
-# ║  converged to the same optimum.  Person 4 (evaluation) imports these   ║
+# ║  converged to the same optimum.  Orchestration & Evaluation (evaluation) imports these   ║
 # ║  directly when generating the ground-truth manifest.                    ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 
@@ -363,7 +356,6 @@ MAX_LL_ERROR: Final[float] = 0.01
    negligible discrepancy.  A failure here almost always indicates
    that one solver found a local optimum or did not converge.
 """
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  §6  CONFIDENCE-INTERVAL SETTINGS                                       ║
@@ -457,13 +449,11 @@ def _rational_approx_inv_norm(p: float) -> float:
         return -(((((c[0]*q + c[1])*q + c[2])*q + c[3])*q + c[4])*q + c[5]) / \
                 ((((d[0]*q + d[1])*q + d[2])*q + d[3])*q + 1.0)
 
-
 _expected_z = _rational_approx_inv_norm(1.0 - _alpha / 2.0)
 assert abs(DEFAULT_Z_SCORE - _expected_z) < 0.01, (
     f"CI_LEVEL={CI_LEVEL} implies z={_expected_z:.6f}, but "
     f"DEFAULT_Z_SCORE={DEFAULT_Z_SCORE}.  These are inconsistent."
 )
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  §7  VALIDATION RULES                                                   ║
@@ -545,7 +535,6 @@ STRICT_MODE: Final[bool] = False
    analysis.
 """
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  §8  PLOTTING DEFAULTS                                                  ║
 # ║                                                                         ║
@@ -573,12 +562,11 @@ FIGURE_SIZE: Final[tuple[float, float]] = (8.0, 5.0)
    at 300 DPI while maintaining a 16:10 aspect ratio.
 """
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  §9  MANIFEST / SCHEMA VERSIONING                                       ║
 # ║                                                                         ║
 # ║  ground_truth_manifest.json carries a schema version so that            ║
-# ║  downstream consumers (Person 3: MPC, Person 4: evaluation) can        ║
+# ║  downstream consumers (Numerical Methods) can        ║
 # ║  detect breaking changes.                                               ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 
@@ -608,7 +596,6 @@ MANIFEST_PATH: Final[_Path] = _CONFIG_DIR.parent / "output" / MANIFEST_FILENAME
    Modules may override with --manifest CLI flag for alternative manifests.
 """
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DERIVED CONSTANTS (computed at import time for convenience)             ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
@@ -624,7 +611,6 @@ PARAMETER_BOUNDS: Final[tuple[tuple[float, float], tuple[float, float]]] = (
     ETA_BOUNDS,
 )
 """Combined bounds for 2-parameter optimization:  ((β_min, β_max), (η_min, η_max))."""
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  §10  NEWTON SOLVER PARAMETERS                                          ║

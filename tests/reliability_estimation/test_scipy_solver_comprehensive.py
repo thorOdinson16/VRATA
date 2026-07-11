@@ -28,7 +28,6 @@ print("COMPREHENSIVE SCIPY_SOLVER TESTS")
 print("=" * 80)
 print()
 
-
 # ── Helper function to create datasets ─────────────────────────────────────
 def create_weibull_dataset(n: int, beta_true: float, eta_true: float, 
                            censoring_rate: float = 0.0, seed: int = 42) -> SurvivalDataset:
@@ -85,7 +84,6 @@ def create_weibull_dataset(n: int, beta_true: float, eta_true: float,
         metadata={"beta_true": beta_true, "eta_true": eta_true, "censoring_rate": censoring_rate}
     )
 
-
 # ── TEST 1: Normal convergence ─────────────────────────────────────────────
 print("TEST 1: Normal convergence (β≈2.5, η≈5000, no censoring)")
 print("-" * 80)
@@ -112,7 +110,6 @@ else:
     print(f"  ⚠️  FAILED: Estimates outside acceptable range")
 print()
 
-
 # ── TEST 2: Heavy censoring ───────────────────────────────────────────────
 print("TEST 2: Heavy censoring (80% censored)")
 print("-" * 80)
@@ -137,7 +134,6 @@ else:
     print(f"⚠️  Covariance is None (likely singular Hessian)")
 print()
 
-
 # ── TEST 3: β ≈ 1 (exponential distribution) ──────────────────────────────
 print("TEST 3: β≈1 (exponential, constant hazard)")
 print("-" * 80)
@@ -157,7 +153,6 @@ if result_exponential.optimization.converged:
 else:
     print(f"  ⚠️  WARNING: Exponential case did not converge")
 print()
-
 
 # ── TEST 4: Poor initial guess ───────────────────────────────────────────
 print("TEST 4: Robustness to poor initial guess")
@@ -189,7 +184,6 @@ if result_poor.optimization.converged:
 else:
     print(f"  ⚠️  Did not converge")
 print()
-
 
 # ── TEST 5: Deterministic behavior ───────────────────────────────────────
 print("TEST 5: Deterministic behavior (reproducibility)")
@@ -225,7 +219,6 @@ elif beta_diff < 1e-6 and eta_diff < 1e-6 and ll_diff < 1e-6:
 else:
     print(f"✗ FAILED: Results differ beyond numerical tolerance")
 print()
-
 
 # ── TEST 6: Trace recording structure ──────────────────────────────────────
 print("TEST 6: Optimization trace structure")
@@ -277,7 +270,6 @@ else:
     print(f"⚠️  No trace entries recorded (ENABLE_OPTIMIZATION_TRACE may be False)")
 print()
 
-
 # ── TEST 7: Exception handling ───────────────────────────────────────────
 print("TEST 7: Graceful handling of optimization failures")
 print("-" * 80)
@@ -304,7 +296,6 @@ try:
 except Exception as exc:
     print(f"✗ Unexpected exception: {type(exc).__name__}: {exc}")
 print()
-
 
 # ── TEST 8: Result structure validation ────────────────────────────────────
 print("TEST 8: SolverResult structure validation")
@@ -342,7 +333,6 @@ print(f"✓ OptimizationMetadata.runtime_seconds: {result_validate.optimization.
 print(f"✓ OptimizationMetadata.gradient_norm: {result_validate.optimization.gradient_norm:.2e}")
 print(f"✓ OptimizationMetadata.exit_message: '{result_validate.optimization.exit_message}'")
 print()
-
 
 # ── SUMMARY ────────────────────────────────────────────────────────────────
 print("=" * 80)

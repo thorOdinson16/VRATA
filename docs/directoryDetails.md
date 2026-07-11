@@ -9,21 +9,21 @@ vrata/
 │   ├── schemas/
 │   └── utils/
 │
-├── reliability_estimation/            # Person 1
+├── reliability_estimation/            # Reliability Estimation
 │   ├── datasets/
 │   ├── estimation/
 │   └── exploration/
 │
-├── mpc_infrastructure/                # Person 2
+├── mpc_infrastructure/                # MPC Infrastructure
 │   ├── protocols/
 │   └── scripts/
 │
-├── numerical_methods/                 # Person 3
+├── numerical_methods/                 # Numerical Methods
 │   ├── solver/
 │   ├── approximations/
 │   └── exploration/
 │
-├── orchestration_evaluation/          # Person 4
+├── orchestration_evaluation/          # Orchestration & Evaluation
 │   ├── baselines/
 │   ├── docker/
 │   └── results/
