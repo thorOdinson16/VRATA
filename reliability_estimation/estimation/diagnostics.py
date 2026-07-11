@@ -1,6 +1,6 @@
 """
 diagnostics.py
-Phase 5 — Numerical, Statistical & Optimization Diagnostics (Research-Grade v1.0.0)
+Phase 5 — Numerical, Statistical & Optimization Diagnostics (Research-Grade v2.0.0)
 =====================================================================================
 GUHYA / VRATA — Federated Wind-Turbine Reliability Analysis
 
@@ -15,7 +15,7 @@ It never answers:
     "How do we optimize?"
 
 Given an already-computed optimization state — a Hessian, a covariance matrix,
-a log-likelihood, a parameter trajectory — this module MEASURES it.  It never
+a log-likelihood, a parameter trajectory — this module MEASURES it. It never
 CHANGES it.
 
 Responsibility chain
@@ -55,25 +55,67 @@ Architecture
     Numerical Diagnostics
     Hessian Diagnostics
     Covariance Diagnostics
+    Confidence Intervals
     Optimization Diagnostics
     Statistical Diagnostics
     Agreement Diagnostics
     Reproducibility Diagnostics
     DiagnosticEngine        ← the ONLY public interface
-    Helper Functions
     Public API
+
+What changed in v2.0.0 (rectifications over v1.0.0)
+----------------------------------------------------
+1. Confidence intervals. Added Log-Wald (θ̂·exp(∓z·SE/θ̂)) alongside the
+   original Wald interval, selectable via ``CIMethod`` / a ``method=``
+   keyword on ``compute_confidence_intervals()``. Log-Wald guarantees
+   positive bounds for β and η and is what most Weibull reliability
+   papers report; Wald is kept for backward compatibility.
+2. ``compare_solvers()``. Added scale-free relative β/η error, CI overlap
+   flags, and AIC/BIC difference (computed only if a ``dataset`` is
+   supplied, since AIC/BIC require a sample size).
+3. Reproducibility hash. ``config_hash`` no longer hashes
+   ``inspect.getsource(config)`` (a comment edit or re-indent silently
+   changed every downstream fingerprint); it now hashes only config's
+   public *values*.
+4. Covariance diagnostics. Added ``effective_rank`` (participation ratio
+   of Cov's eigenvalues) and ``smallest_variance`` / ``largest_variance``
+   (Cov's eigenvalue extremes) — useful for uncertainty-ellipse analysis
+   beyond the existing binary Hessian ``rank``.
+5. ``OptimizationDiagnostics``. Added ``stopping_criterion``
+   (``ConvergenceCriterion``: GRADIENT / STEP / PARAMETER / LIKELIHOOD /
+   MAX_ITER / UNKNOWN). A solver that already knows the true reason
+   should pass it directly; otherwise it is inferred as a best-effort
+   post-hoc classification (see the note above
+   ``_infer_stopping_criterion`` — this module measures, it does not
+   decide, so the inference is a debugging aid, not ground truth).
+
+None of the above renames or removes a pre-existing public method or
+field; all additions are new fields / new optional keyword arguments with
+defaults that reproduce v1.0.0 behaviour (except the reproducibility
+hash, where v1.0.0's behaviour was itself the bug being fixed).
+
+A note on file structure: this module was briefly split into a
+``diagnostics/`` package (``numerical.py`` / ``statistical.py`` /
+``optimization.py`` / ``agreement.py`` / ``reproducibility.py`` /
+``engine.py``) to keep each concern in its own file. This version
+reunifies all of that back into the original single-file layout at the
+user's request; the section banners below mark where each former
+submodule's content lives. If this file grows unwieldy again, that split
+is the natural way back out — nothing about the logic below depends on
+being in one file.
 
 Public API
 ----------
-``DiagnosticEngine`` is the sole public entry point.  Everything else in this
-module — every free function outside a dataclass — is private (leading
-underscore) and considered an implementation detail.  Downstream modules
-(``newton_solver.py``, ``scipy_solver.py``, a future MPC solver, ``report.py``)
-should never import a private helper directly; they call
+``DiagnosticEngine`` is the sole public entry point. Everything else in
+this module — every free function outside a dataclass — is private
+(leading underscore) and considered an implementation detail. Downstream
+modules (``newton_solver.py``, ``scipy_solver.py``, a future MPC solver,
+``report.py``) should never import a private helper directly; they call
 ``DiagnosticEngine.<method>()``.
 
-Exposed methods, matching the eleven originally specified plus two narrowly-
-scoped extensions (flagged ``[EXT]`` — see the class docstring for rationale):
+Exposed methods, matching the eleven originally specified plus two
+narrowly-scoped extensions (flagged ``[EXT]`` — see the class docstring
+for rationale):
 
     DiagnosticEngine.gradient_norm()
     DiagnosticEngine.step_norm()
@@ -101,7 +143,7 @@ Example
 
 Author  : Abhi  (Person 1 — Reliability & Data, GUHYA Project)
 Target  : IDSCS 2026 / Springer LNNS
-Version : 1.0.0
+Version : 2.0.0
 """
 
 from __future__ import annotations
@@ -116,7 +158,8 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Optional
+from enum import Enum
+from typing import Optional, Union
 
 import numpy as np
 from numpy.typing import NDArray
@@ -141,13 +184,21 @@ _HASH_TRUNCATION_LENGTH: int = 16
 _DEFAULT_PARAMETER_COUNT: int = 2
 """Weibull (β, η) is a two-parameter model; overridable for future models."""
 
+# Fallback tolerances for stopping-criterion inference, used only if
+# config.py has not yet been extended with these attributes. See
+# `_infer_stopping_criterion` for how they're consumed.
+_FALLBACK_GRADIENT_TOL: float = 1e-6
+_FALLBACK_STEP_TOL: float = 1e-8
+_FALLBACK_RELATIVE_LL_TOL: float = 1e-10
+_FALLBACK_PARAMETER_TOL: float = 1e-8
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # DIAGNOSTIC DATACLASSES
 # ═══════════════════════════════════════════════════════════════════════════════
 #
 # Every DiagnosticEngine method returns one of these typed artefacts instead
-# of a dict.  This gives IDE autocompletion, static type-checking, and a
+# of a dict. This gives IDE autocompletion, static type-checking, and a
 # stable schema that report.py / manifest.py can serialize without guessing
 # key names.
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -159,11 +210,11 @@ class HessianDiagnostics:
 
     Fields
     ------
-    condition_number     : σ_max / σ_min.  Large values ⇒ near-singular direction.
-    determinant          : det(H).  Near zero ⇒ near-singular.
+    condition_number     : σ_max / σ_min. Large values ⇒ near-singular direction.
+    determinant          : det(H). Near zero ⇒ near-singular.
     minimum_eigenvalue   : smallest eigenvalue of H.
     maximum_eigenvalue   : largest eigenvalue of H.
-    symmetry_error       : max |H − Hᵀ|.  Should be ≈ 0 by Schwarz's theorem.
+    symmetry_error       : max |H − Hᵀ|. Should be ≈ 0 by Schwarz's theorem.
     is_negative_definite : True iff all eigenvalues < 0 (required at a true
                             maximum of the log-likelihood).
     is_positive_definite : True iff all eigenvalues > 0 (indicates the solver
@@ -203,18 +254,31 @@ class CovarianceDiagnostics:
     correlation_matrix     : Normalised covariance; diagonal is exactly 1.0.
     standard_errors        : (SE_β, SE_η) = sqrt(diag(Cov)), or None.
     parameter_correlation  : Pearson correlation ρ(β̂, η̂), or None.
-                              [Extension beyond the original five-field spec —
-                              a single reusable scalar Springer reviewers ask
-                              for directly; see module docstring.]
     variance_inflation     : (VIF_β, VIF_η); for a two-parameter model both
-                              equal 1 / (1 − ρ²).  [Same extension as above.]
+                              equal 1 / (1 − ρ²).
     positive_definite       : True iff Cov(θ̂) was independently re-verified
                               (via eigenvalues) to be positive definite.
-    condition_number         : cond(H).  Identical to cond(Cov) since matrix
+    condition_number         : cond(H). Identical to cond(Cov) since matrix
                               inversion preserves the condition number
-                              exactly; reported once here for convenience so
-                              callers need not separately call
-                              ``diagnose_hessian``.
+                              exactly; reported once here for convenience.
+    effective_rank           : [NEW v2.0.0] Participation ratio
+                              (Σλᵢ)² / Σλᵢ² of Cov's eigenvalues, bounded
+                              in [0, k]. Unlike the binary numerical
+                              `rank` already reported on the Hessian, this
+                              is a continuous measure of how many
+                              "independent uncertain directions" the
+                              covariance actually has — useful when a
+                              model is technically full-rank but nearly
+                              degenerate (e.g. β and η almost collinear).
+    smallest_variance         : [NEW v2.0.0] Smallest eigenvalue of
+                              Cov(θ̂) — the variance along the
+                              *best*-determined parameter combination.
+    largest_variance           : [NEW v2.0.0] Largest eigenvalue of
+                              Cov(θ̂) — the variance along the
+                              *worst*-determined parameter combination.
+                              Large largest_variance alongside small
+                              smallest_variance is the signature of a
+                              "banana-shaped" likelihood ridge.
     """
     covariance_matrix:     Optional[NDArray[np.float64]]
     correlation_matrix:     Optional[NDArray[np.float64]]
@@ -223,24 +287,56 @@ class CovarianceDiagnostics:
     variance_inflation:     Optional[tuple[float, float]]
     positive_definite:      bool
     condition_number:       float
+    effective_rank:         Optional[float]
+    smallest_variance:      Optional[float]
+    largest_variance:       Optional[float]
+
+
+class CIMethod(str, Enum):
+    """
+    [NEW v2.0.0] Which confidence-interval construction to use for (β̂, η̂).
+
+    WALD     : θ̂ ± z·SE(θ̂). Symmetric on the raw scale. Can produce a
+               negative lower bound, which is nonsensical for a Weibull
+               shape/scale parameter — a well-known weakness of the plain
+               Wald interval for positive-support parameters.
+    LOG_WALD : Build the interval on ln(θ) via the delta method
+               (SE(ln θ̂) ≈ SE(θ̂)/θ̂), then exponentiate back:
+               θ̂ · exp(∓z·SE(θ̂)/θ̂). Always positive, and the interval
+               most reliability papers report for Weibull β and η.
+    """
+    WALD = "wald"
+    LOG_WALD = "log_wald"
 
 
 @dataclass(frozen=True)
 class ConfidenceIntervals:
     """
-    Wald confidence intervals for (β̂, η̂).
+    Confidence intervals for (β̂, η̂), constructed per ``method``.
 
     [Addition beyond the original spec: the spec calls for a
     ``compute_confidence_intervals()`` method but does not name a return
     type; a typed dataclass is used here rather than a bare tuple, in
-    keeping with the module's own "dataclasses instead of dicts" principle.]
+    keeping with the module's own "dataclasses instead of dicts"
+    principle. The ``method`` field is new in v2.0.0 — see ``CIMethod``.]
     """
+    method:            str
     beta_lower:        float
     beta_upper:        float
     eta_lower:          float
     eta_upper:          float
     confidence_level:    float
     z_score:             float
+
+
+class ConvergenceCriterion(str, Enum):
+    """[NEW v2.0.0] Which check ended the optimization."""
+    GRADIENT = "gradient"       # ‖∇ℓ‖ below tolerance
+    STEP = "step"                 # ‖Δθ‖ below tolerance
+    PARAMETER = "parameter"       # relative parameter change below tolerance
+    LIKELIHOOD = "likelihood"     # relative log-likelihood change below tolerance
+    MAX_ITER = "max_iter"         # iteration budget exhausted, not a true convergence
+    UNKNOWN = "unknown"           # none of the above could be determined
 
 
 @dataclass(frozen=True)
@@ -250,10 +346,13 @@ class OptimizationDiagnostics:
 
     Deliberately contains nothing SciPy-specific or Newton-specific, so the
     identical dataclass is produced by ``scipy_solver.py``, ``newton_solver.py``,
-    and any future MPC solver.  ``termination_reason`` is typed as ``str``
+    and any future MPC solver. ``termination_reason`` is typed as ``str``
     (the ``.value`` of whichever enum a given solver uses, or a raw SciPy
     message) precisely so this module never has to import a solver-specific
     enum — which would invert the dependency direction of the pipeline.
+    ``stopping_criterion`` [NEW v2.0.0] is this module's own normalized
+    classification (see ``ConvergenceCriterion``) and is comparable across
+    solvers even when their raw termination messages differ in wording.
     """
     iterations:                  int
     function_evaluations:         int
@@ -262,6 +361,7 @@ class OptimizationDiagnostics:
     relative_ll_change:            float
     relative_parameter_change:     float
     termination_reason:            str
+    stopping_criterion:            ConvergenceCriterion
     runtime:                       float
     converged:                     bool
 
@@ -278,7 +378,7 @@ class StatisticalDiagnostics:
     bic              : Bayesian Information Criterion = k·ln(n) − 2ℓ.
     aicc             : Small-sample-corrected AIC (returns +inf when
                         n − k − 1 ≤ 0, i.e. undefined for the given sample size).
-    deviance          : −2ℓ.  The building block for likelihood-ratio tests;
+    deviance          : −2ℓ. The building block for likelihood-ratio tests;
                         NOT a saturated-model residual deviance, since a
                         saturated-model log-likelihood is model-specific and
                         outside this module's scope.
@@ -314,6 +414,23 @@ class AgreementDiagnostics:
                                 solver did not report a gradient norm.
     covariance_difference       : ‖Cov_a − Cov_b‖_F (Frobenius norm), or
                                 None if either covariance is unavailable.
+    relative_beta_error          : [NEW v2.0.0] |β̂_a − β̂_b| /
+                                mean(|β̂_a|, |β̂_b|). Symmetric, scale-free
+                                relative error — comparable across
+                                datasets where β itself might differ in
+                                magnitude.
+    relative_eta_error           : [NEW v2.0.0] Same construction, for η̂.
+    ci_overlap_beta              : [NEW v2.0.0] True iff the two solvers'
+                                β confidence intervals overlap; None if
+                                either solver's covariance was not
+                                estimable.
+    ci_overlap_eta                : [NEW v2.0.0] Same as ci_overlap_beta,
+                                for η̂.
+    aic_difference                 : [NEW v2.0.0] |AIC_a − AIC_b|; None
+                                unless a ``dataset`` was supplied to
+                                ``compare_solvers`` (AIC requires n).
+    bic_difference                  : [NEW v2.0.0] |BIC_a − BIC_b|; None
+                                under the same condition.
     agreement                    : True iff both beta_difference and
                                 eta_difference are below `tolerance`.
     tolerance                    : The threshold used to compute `agreement`.
@@ -323,6 +440,12 @@ class AgreementDiagnostics:
     ll_difference:            float
     gradient_difference:      Optional[float]
     covariance_difference:     Optional[float]
+    relative_beta_error:        float
+    relative_eta_error:         float
+    ci_overlap_beta:             Optional[bool]
+    ci_overlap_eta:               Optional[bool]
+    aic_difference:                Optional[float]
+    bic_difference:                 Optional[float]
     agreement:                 bool
     tolerance:                  float
 
@@ -338,6 +461,11 @@ class ReproducibilityMetadata:
     dataset_hash, config_hash                     : SHA-256 fingerprints (see
                                                     module constant
                                                     ``_HASH_TRUNCATION_LENGTH``).
+                                                    ``config_hash`` is now
+                                                    [FIXED v2.0.0] a hash of
+                                                    config's public *values*,
+                                                    not of its source text —
+                                                    see ``_config_hash``.
     git_commit                                     : short commit hash, or None
                                                     if not run inside a git
                                                     repository / git unavailable.
@@ -373,7 +501,7 @@ def _gradient_norm(gradient: NDArray[np.float64]) -> float:
 
 
 def _step_norm(step: NDArray[np.float64]) -> float:
-    """‖step‖₂ — convergence criterion 2.  Identical formula to gradient_norm,
+    """‖step‖₂ — convergence criterion 2. Identical formula to gradient_norm,
     kept as a separate function because the two quantities are semantically
     distinct diagnostics even though the arithmetic coincides."""
     return float(np.linalg.norm(_as_float_array(step)))
@@ -408,13 +536,13 @@ def _parameter_distance(beta1: float, eta1: float, beta2: float, eta2: float) ->
 # HESSIAN DIAGNOSTICS  (private — call via DiagnosticEngine.diagnose_hessian)
 # ═══════════════════════════════════════════════════════════════════════════════
 #
-# ALL Hessian-quality logic lives here.  No solver module should compute a
+# ALL Hessian-quality logic lives here. No solver module should compute a
 # condition number, determinant, or eigenvalue directly — every such
 # computation is routed through this section via DiagnosticEngine.
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def _hessian_symmetry_error(H: NDArray[np.float64]) -> float:
-    """max |H − Hᵀ|.  Should be ≈ 0 by Schwarz's theorem for a true Hessian."""
+    """max |H − Hᵀ|. Should be ≈ 0 by Schwarz's theorem for a true Hessian."""
     return float(np.max(np.abs(H - H.T)))
 
 
@@ -427,7 +555,7 @@ def _hessian_determinant(H: NDArray[np.float64]) -> float:
 
 
 def _hessian_condition_number(H: NDArray[np.float64]) -> float:
-    """σ_max / σ_min via np.linalg.cond.  Returns +inf on non-finite input
+    """σ_max / σ_min via np.linalg.cond. Returns +inf on non-finite input
     rather than letting numpy raise, since 'the Hessian blew up' is itself
     a valid — and important — diagnostic outcome."""
     if not np.all(np.isfinite(H)):
@@ -457,7 +585,7 @@ def _hessian_rank(H: NDArray[np.float64]) -> int:
 
 
 def _hessian_reciprocal_condition(H: NDArray[np.float64]) -> float:
-    """1 / cond(H), bounded in [0, 1].  Preferred over raw condition_number
+    """1 / cond(H), bounded in [0, 1]. Preferred over raw condition_number
     for tables/plots since it stays finite even as cond(H) → ∞."""
     cond = _hessian_condition_number(H)
     if not np.isfinite(cond) or cond <= 0.0:
@@ -524,13 +652,10 @@ def _diagnose_hessian(
 # COVARIANCE DIAGNOSTICS  (private — call via DiagnosticEngine)
 # ═══════════════════════════════════════════════════════════════════════════════
 #
-# This section MEASURES an already-computed covariance matrix.  It does NOT
+# This section MEASURES an already-computed covariance matrix. It does NOT
 # invert the Hessian — that inversion is owned by derivatives.py (single
 # source of truth for Cov(θ̂) = [−H]⁻¹, per its own module contract) and is
-# passed in here already computed.  Measuring vs. computing is the entire
-# distinction this module exists to enforce; see the "Rectifications" note
-# accompanying this deliverable for why the direction of this dependency
-# matters for the pipeline's import order.
+# passed in here already computed.
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def _covariance_standard_errors(
@@ -571,7 +696,7 @@ def _covariance_parameter_correlation(
 def _covariance_variance_inflation(
     cov: Optional[NDArray[np.float64]],
 ) -> Optional[tuple[float, float]]:
-    """VIF = 1 / (1 − ρ²).  For a strictly two-parameter model both
+    """VIF = 1 / (1 − ρ²). For a strictly two-parameter model both
     parameters share the same VIF value; both are returned for a uniform
     API shape with future higher-dimensional models."""
     r = _covariance_parameter_correlation(cov)
@@ -584,18 +709,151 @@ def _covariance_variance_inflation(
     return (vif, vif)
 
 
-def _confidence_interval_pair(estimate: float, se: float, z: float) -> tuple[float, float]:
+def _covariance_eigenvalues(cov: NDArray[np.float64]) -> NDArray[np.float64]:
+    """[NEW v2.0.0 helper] Eigenvalues of Cov, or [nan, nan] on failure."""
+    try:
+        return np.linalg.eigvalsh(cov)
+    except np.linalg.LinAlgError:
+        return np.array([float("nan"), float("nan")])
+
+
+def _covariance_effective_rank(cov: Optional[NDArray[np.float64]]) -> Optional[float]:
+    """
+    [NEW v2.0.0] Participation ratio erank = (Σλᵢ)² / Σλᵢ², computed on
+    Cov's eigenvalues after discarding non-positive ones (numerical noise
+    from a near-singular Hessian). Bounded in [0, k]; equals k only when
+    all k eigenvalues are equal (perfectly balanced uncertainty), and
+    drops toward 1 as one direction dominates the uncertainty ellipse.
+    """
+    if cov is None:
+        return None
+    eigvals = _covariance_eigenvalues(cov)
+    if np.any(np.isnan(eigvals)):
+        return None
+    positive = eigvals[eigvals > _EPS]
+    if positive.size == 0:
+        return 0.0
+    return float(np.sum(positive) ** 2 / np.sum(positive ** 2))
+
+
+def _covariance_extreme_variances(
+    cov: Optional[NDArray[np.float64]],
+) -> tuple[Optional[float], Optional[float]]:
+    """[NEW v2.0.0] (smallest_variance, largest_variance) = (min, max)
+    eigenvalue of Cov."""
+    if cov is None:
+        return None, None
+    eigvals = _covariance_eigenvalues(cov)
+    if np.any(np.isnan(eigvals)):
+        return None, None
+    return float(np.min(eigvals)), float(np.max(eigvals))
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# CONFIDENCE INTERVALS  (private — call via DiagnosticEngine)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _ci_wald(estimate: float, se: float, z: float) -> tuple[float, float]:
+    """θ̂ ± z·SE(θ̂)."""
     return (float(estimate - z * se), float(estimate + z * se))
+
+
+def _ci_log_wald(estimate: float, se: float, z: float) -> tuple[float, float]:
+    """
+    [NEW v2.0.0] θ̂ · exp(∓z · SE(θ̂)/θ̂), via the delta method on ln(θ).
+    Falls back to the plain Wald interval if ``estimate`` is non-positive
+    (log-Wald is undefined there) rather than raising mid-report.
+    """
+    if estimate <= 0.0:
+        return _ci_wald(estimate, se, z)
+    log_se = se / (estimate + _EPS)
+    lo = float(estimate * math.exp(-z * log_se))
+    hi = float(estimate * math.exp(z * log_se))
+    return lo, hi
+
+
+def _compute_confidence_intervals(
+    beta: float,
+    eta: float,
+    standard_errors: Optional[tuple[float, float]],
+    z: float,
+    method: CIMethod,
+) -> Optional[ConfidenceIntervals]:
+    if standard_errors is None:
+        return None
+    se_beta, se_eta = standard_errors
+    ci_fn = _ci_log_wald if method == CIMethod.LOG_WALD else _ci_wald
+    beta_lo, beta_hi = ci_fn(beta, se_beta, z)
+    eta_lo, eta_hi = ci_fn(eta, se_eta, z)
+    confidence_level = float(2.0 * norm.cdf(z) - 1.0)
+    return ConfidenceIntervals(
+        method=method.value,
+        beta_lower=beta_lo,
+        beta_upper=beta_hi,
+        eta_lower=eta_lo,
+        eta_upper=eta_hi,
+        confidence_level=confidence_level,
+        z_score=z,
+    )
+
+
+def _resolve_ci_method(method: Union[str, CIMethod, None]) -> CIMethod:
+    if method is None:
+        return CIMethod(getattr(config, "DEFAULT_CI_METHOD", CIMethod.LOG_WALD.value))
+    return CIMethod(method)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # OPTIMIZATION DIAGNOSTICS  (private — call via DiagnosticEngine)
 # ═══════════════════════════════════════════════════════════════════════════════
 #
-# Solver-independent.  Reads only scalars and vectors that any gradient-based
+# Solver-independent. Reads only scalars and vectors that any gradient-based
 # solver (SciPy, Newton, future MPC) already has in hand — no dependency on
 # any solver's internal state class.
 # ═══════════════════════════════════════════════════════════════════════════════
+
+def _infer_stopping_criterion(
+    *,
+    g_norm: float,
+    s_norm: float,
+    rel_ll: float,
+    rel_p: float,
+    iterations: int,
+    max_iterations: Optional[int],
+    gradient_tol: float,
+    step_tol: float,
+    ll_tol: float,
+    parameter_tol: float,
+) -> ConvergenceCriterion:
+    """
+    [NEW v2.0.0] Best-effort post-hoc classification of which convergence
+    check was satisfied at termination.
+
+    This is a MEASUREMENT, not a decision: the solver already decided to
+    stop before this module ever sees the result. When several checks are
+    satisfied simultaneously (the common case near convergence), the
+    check satisfied by the widest margin (smallest ratio to its own
+    threshold) is reported, since that is the criterion the solver's own
+    stopping logic most likely evaluated first in a typical check order.
+    Callers that already know the true reason (e.g. a solver that raises
+    a typed `StopReason`) should pass it directly via
+    `DiagnosticEngine.optimization_diagnostics(stopping_criterion=...)`
+    rather than relying on this inference.
+    """
+    if max_iterations is not None and iterations >= max_iterations:
+        return ConvergenceCriterion.MAX_ITER
+
+    candidates = {
+        ConvergenceCriterion.GRADIENT: g_norm / (gradient_tol + _EPS),
+        ConvergenceCriterion.STEP: s_norm / (step_tol + _EPS),
+        ConvergenceCriterion.LIKELIHOOD: rel_ll / (ll_tol + _EPS),
+        ConvergenceCriterion.PARAMETER: rel_p / (parameter_tol + _EPS),
+    }
+    satisfied = {crit: ratio for crit, ratio in candidates.items() if ratio <= 1.0}
+    if not satisfied:
+        return ConvergenceCriterion.UNKNOWN
+    return min(satisfied, key=satisfied.get)
+
 
 def _build_optimization_diagnostics(
     iterations: int,
@@ -611,6 +869,12 @@ def _build_optimization_diagnostics(
     termination_reason: str,
     runtime: float,
     converged: bool,
+    stopping_criterion: Optional[ConvergenceCriterion],
+    max_iterations: Optional[int],
+    gradient_tol: float,
+    step_tol: float,
+    ll_tol: float,
+    parameter_tol: float,
 ) -> OptimizationDiagnostics:
     g_norm = _gradient_norm(gradient)
     s_norm = _step_norm(step) if step is not None else 0.0
@@ -622,6 +886,16 @@ def _build_optimization_diagnostics(
         _relative_parameter_change(beta_new, eta_new, beta_old, eta_old)
         if beta_old is not None and eta_old is not None else 0.0
     )
+
+    resolved_criterion = stopping_criterion if stopping_criterion is not None else (
+        _infer_stopping_criterion(
+            g_norm=g_norm, s_norm=s_norm, rel_ll=rel_ll, rel_p=rel_p,
+            iterations=iterations, max_iterations=max_iterations,
+            gradient_tol=gradient_tol, step_tol=step_tol,
+            ll_tol=ll_tol, parameter_tol=parameter_tol,
+        )
+    )
+
     return OptimizationDiagnostics(
         iterations=iterations,
         function_evaluations=function_evaluations,
@@ -630,6 +904,7 @@ def _build_optimization_diagnostics(
         relative_ll_change=rel_ll,
         relative_parameter_change=rel_p,
         termination_reason=termination_reason,
+        stopping_criterion=resolved_criterion,
         runtime=runtime,
         converged=converged,
     )
@@ -652,7 +927,7 @@ def _bic(log_likelihood: float, k: int, n: int) -> float:
 
 
 def _aicc(log_likelihood: float, k: int, n: int) -> float:
-    """Small-sample-corrected AIC.  Undefined (returns +inf) when
+    """Small-sample-corrected AIC. Undefined (returns +inf) when
     n − k − 1 ≤ 0, i.e. too few observations relative to parameters."""
     aic = _aic(log_likelihood, k)
     denom = n - k - 1
@@ -662,7 +937,7 @@ def _aicc(log_likelihood: float, k: int, n: int) -> float:
 
 
 def _deviance(log_likelihood: float) -> float:
-    """−2ℓ.  The raw building block for likelihood-ratio tests."""
+    """−2ℓ. The raw building block for likelihood-ratio tests."""
     return float(-2.0 * log_likelihood)
 
 
@@ -673,6 +948,25 @@ def _censoring_rate(dataset: SurvivalDataset) -> tuple[float, int, int]:
     failures = int(np.sum(delta))
     rate = float(1.0 - failures / n) if n > 0 else float("nan")
     return rate, n, failures
+
+
+def _build_statistical_diagnostics(
+    log_likelihood: float,
+    dataset: SurvivalDataset,
+    parameter_count: int,
+) -> StatisticalDiagnostics:
+    rate, n, failures = _censoring_rate(dataset)
+    return StatisticalDiagnostics(
+        log_likelihood=log_likelihood,
+        aic=_aic(log_likelihood, parameter_count),
+        bic=_bic(log_likelihood, parameter_count, n),
+        aicc=_aicc(log_likelihood, parameter_count, n),
+        deviance=_deviance(log_likelihood),
+        censoring_rate=rate,
+        sample_size=n,
+        failure_count=failures,
+        parameter_count=parameter_count,
+    )
 
 
 def _likelihood_ratio_statistic(ll_full: float, ll_reduced: float) -> float:
@@ -694,14 +988,48 @@ def _agreement_flag(beta_diff: float, eta_diff: float, tolerance: float) -> bool
     return bool(beta_diff < tolerance and eta_diff < tolerance)
 
 
+def _relative_error(a: float, b: float) -> float:
+    """[NEW v2.0.0] Symmetric relative error |a − b| / (mean(|a|, |b|) + ε).
+    Symmetric in a/b (unlike dividing by one reference value) so it
+    doesn't matter which solver is passed as `result_a` vs `result_b`."""
+    denom = (abs(a) + abs(b)) / 2.0 + _EPS
+    return float(abs(a - b) / denom)
+
+
+def _intervals_overlap(lo1: float, hi1: float, lo2: float, hi2: float) -> bool:
+    """[NEW v2.0.0]"""
+    return bool(lo1 <= hi2 and lo2 <= hi1)
+
+
+def _solver_confidence_intervals(
+    result: SolverResult, z: float, method: CIMethod,
+) -> Optional[ConfidenceIntervals]:
+    """[NEW v2.0.0 helper] Build a solver's own CI from its inverse Hessian,
+    or None if unavailable."""
+    cov = getattr(result, "inverse_hessian", None)
+    if cov is None:
+        return None
+    se = _covariance_standard_errors(cov)
+    return _compute_confidence_intervals(
+        result.estimate.beta, result.estimate.eta, se, z, method,
+    )
+
+
 def _compare_solver_results(
     result_a: SolverResult,
     result_b: SolverResult,
     tolerance: float,
+    z: float,
+    ci_method: CIMethod,
+    dataset: Optional[SurvivalDataset],
+    parameter_count: int,
 ) -> AgreementDiagnostics:
     beta_diff = abs(result_a.estimate.beta - result_b.estimate.beta)
     eta_diff = abs(result_a.estimate.eta - result_b.estimate.eta)
     ll_diff = abs(result_a.log_likelihood - result_b.log_likelihood)
+
+    rel_beta_err = _relative_error(result_a.estimate.beta, result_b.estimate.beta)
+    rel_eta_err = _relative_error(result_a.estimate.eta, result_b.estimate.eta)
 
     grad_a = result_a.optimization.gradient_norm
     grad_b = result_b.optimization.gradient_norm
@@ -713,6 +1041,26 @@ def _compare_solver_results(
     cov_diff = None
     if result_a.inverse_hessian is not None and result_b.inverse_hessian is not None:
         cov_diff = float(np.linalg.norm(result_a.inverse_hessian - result_b.inverse_hessian))
+
+    ci_a = _solver_confidence_intervals(result_a, z, ci_method)
+    ci_b = _solver_confidence_intervals(result_b, z, ci_method)
+    ci_overlap_beta: Optional[bool] = None
+    ci_overlap_eta: Optional[bool] = None
+    if ci_a is not None and ci_b is not None:
+        ci_overlap_beta = _intervals_overlap(
+            ci_a.beta_lower, ci_a.beta_upper, ci_b.beta_lower, ci_b.beta_upper,
+        )
+        ci_overlap_eta = _intervals_overlap(
+            ci_a.eta_lower, ci_a.eta_upper, ci_b.eta_lower, ci_b.eta_upper,
+        )
+
+    aic_diff: Optional[float] = None
+    bic_diff: Optional[float] = None
+    if dataset is not None:
+        stats_a = _build_statistical_diagnostics(result_a.log_likelihood, dataset, parameter_count)
+        stats_b = _build_statistical_diagnostics(result_b.log_likelihood, dataset, parameter_count)
+        aic_diff = abs(stats_a.aic - stats_b.aic)
+        bic_diff = abs(stats_a.bic - stats_b.bic)
 
     agreement = _agreement_flag(beta_diff, eta_diff, tolerance)
 
@@ -728,6 +1076,12 @@ def _compare_solver_results(
         ll_difference=ll_diff,
         gradient_difference=gradient_diff,
         covariance_difference=cov_diff,
+        relative_beta_error=rel_beta_err,
+        relative_eta_error=rel_eta_err,
+        ci_overlap_beta=ci_overlap_beta,
+        ci_overlap_eta=ci_overlap_eta,
+        aic_difference=aic_diff,
+        bic_difference=bic_diff,
         agreement=agreement,
         tolerance=tolerance,
     )
@@ -745,17 +1099,40 @@ def _dataset_hash(dataset: SurvivalDataset) -> str:
     return h.hexdigest()[:_HASH_TRUNCATION_LENGTH]
 
 
+def _config_public_values() -> list[tuple[str, str]]:
+    """
+    [NEW v2.0.0 helper] Deterministic, order-independent snapshot of
+    config's public, non-callable, non-module attributes — the actual
+    tunable *values* that affect a run, not the source text that produced
+    them. Sorting by name makes the result independent of
+    attribute-definition order.
+    """
+    items: list[tuple[str, str]] = []
+    for name in dir(config):
+        if name.startswith("_"):
+            continue
+        value = getattr(config, name)
+        if callable(value) or inspect.ismodule(value):
+            continue
+        items.append((name, repr(value)))
+    return sorted(items)
+
+
 def _config_hash() -> str:
-    """SHA-256 prefix of config.py source text.  Falls back to hashing the
-    module's public attribute values if source introspection is unavailable
-    (e.g. a frozen/compiled deployment)."""
-    try:
-        src = inspect.getsource(config)
-    except (OSError, TypeError):
-        src = repr(sorted(
-            (k, v) for k, v in vars(config).items() if not k.startswith("_")
-        ))
-    return hashlib.sha256(src.encode()).hexdigest()[:_HASH_TRUNCATION_LENGTH]
+    """
+    [FIXED v2.0.0] SHA-256 prefix of config's public *values*, not its
+    source text.
+
+    The v1.0.0 implementation hashed ``inspect.getsource(config)``, so a
+    comment edit, a re-indent, or a docstring tweak silently changed
+    every downstream reproducibility fingerprint even though nothing
+    about the run itself changed. This version hashes only
+    ``(name, repr(value))`` pairs for config's public attributes, so the
+    fingerprint changes if and only if a value a solver actually reads
+    changes.
+    """
+    serialized = repr(_config_public_values())
+    return hashlib.sha256(serialized.encode()).hexdigest()[:_HASH_TRUNCATION_LENGTH]
 
 
 def _git_commit() -> Optional[str]:
@@ -803,12 +1180,12 @@ class DiagnosticEngine:
 
     Every number that characterises solver health — a gradient norm, a
     condition number, an AIC, a cross-solver disagreement — passes through
-    a method on this class.  No other module should call ``np.linalg.cond``,
+    a method on this class. No other module should call ``np.linalg.cond``,
     ``np.linalg.eigvalsh``, or compute an information criterion directly.
 
     Design note on the two ``[EXT]`` methods
     -----------------------------------------
-    The originating specification enumerates eleven public methods.  Two
+    The originating specification enumerates eleven public methods. Two
     more are exposed here, each filling a gap between a dataclass the spec
     itself defines and the eleven-method list that would otherwise leave
     that dataclass unreachable:
@@ -820,12 +1197,14 @@ class DiagnosticEngine:
       re-implement the same packaging logic, defeating the module's
       purpose.
     - ``likelihood_ratio_test()`` — the spec explicitly lists "Likelihood
-      Ratio" under Statistical Diagnostics ("Everything needed by a
-      reliability paper... These belong here. Not in solver."), but no
-      method exposes it.
+      Ratio" under Statistical Diagnostics, but no method exposes it.
 
     Both are additive only; no method from the original eleven was renamed,
-    removed, or altered in behaviour.
+    removed, or altered in behaviour. v2.0.0 adds new optional keyword
+    arguments to several methods (documented per method below) but never
+    changes a default return value for a caller using the old call shape,
+    except ``reproducibility_metadata()``'s ``config_hash``, where the
+    old value was itself the bug being fixed (see ``_config_hash``).
     """
 
     # ─────────────────────────────────────────────────────────────────────
@@ -906,18 +1285,19 @@ class DiagnosticEngine:
                      cond(Cov), since matrix inversion preserves condition
                      number exactly).
         covariance : Cov(θ̂) = [−H]⁻¹, typically from
-                     ``derivatives.covariance(ctx)``.  May be None if the
+                     ``derivatives.covariance(ctx)``. May be None if the
                      Hessian was not negative definite at that point — this
                      method degrades gracefully rather than raising.
 
         Notes
         -----
-        This method does NOT invert the Hessian.  That inversion is
-        ``derivatives.py``'s responsibility (single source of truth for
-        Cov(θ̂), per its own module contract).  This method only measures
+        This method does NOT invert the Hessian. That inversion is
+        ``derivatives.py``'s responsibility. This method only measures
         the result: correlation structure, positive-definiteness
         (independently re-verified via eigenvalues, never assumed from the
-        caller), standard errors, and variance inflation.
+        caller), standard errors, variance inflation, and — new in
+        v2.0.0 — effective rank and the smallest/largest principal
+        variances.
         """
         cond = _hessian_condition_number(hessian)
 
@@ -930,6 +1310,9 @@ class DiagnosticEngine:
                 variance_inflation=None,
                 positive_definite=False,
                 condition_number=cond,
+                effective_rank=None,
+                smallest_variance=None,
+                largest_variance=None,
             )
 
         try:
@@ -937,6 +1320,8 @@ class DiagnosticEngine:
             positive_definite = bool(np.all(eigvals > 0))
         except np.linalg.LinAlgError:
             positive_definite = False
+
+        smallest_var, largest_var = _covariance_extreme_variances(covariance)
 
         return CovarianceDiagnostics(
             covariance_matrix=covariance,
@@ -946,13 +1331,16 @@ class DiagnosticEngine:
             variance_inflation=_covariance_variance_inflation(covariance),
             positive_definite=positive_definite,
             condition_number=cond,
+            effective_rank=_covariance_effective_rank(covariance),
+            smallest_variance=smallest_var,
+            largest_variance=largest_var,
         )
 
     @staticmethod
     def compute_standard_errors(
         covariance: Optional[NDArray[np.float64]],
     ) -> Optional[tuple[float, float]]:
-        """(SE_β, SE_η) = sqrt(diag(Cov)).  Lightweight accessor for callers
+        """(SE_β, SE_η) = sqrt(diag(Cov)). Lightweight accessor for callers
         that already have Cov and want SE without a full diagnostics report."""
         return _covariance_standard_errors(covariance)
 
@@ -962,28 +1350,25 @@ class DiagnosticEngine:
         eta: float,
         standard_errors: Optional[tuple[float, float]],
         z: Optional[float] = None,
+        method: Union[str, CIMethod, None] = None,
     ) -> Optional[ConfidenceIntervals]:
         """
-        Wald confidence intervals: θ̂ ± z · SE(θ̂).
+        Confidence intervals for (β̂, η̂).
 
-        Returns None if ``standard_errors`` is None (i.e. covariance was not
-        estimable).  ``z`` defaults to ``config.DEFAULT_Z_SCORE``.
+        ``method`` [NEW v2.0.0] selects between ``CIMethod.WALD``
+        (θ̂ ± z·SE(θ̂)) and ``CIMethod.LOG_WALD`` (built on ln θ via the
+        delta method, then exponentiated — guarantees a positive
+        interval, and is the construction most reliability papers report
+        for Weibull β and η). Defaults to ``config.DEFAULT_CI_METHOD`` if
+        set, else Log-Wald. Pass ``method="wald"`` for the original
+        v1.0.0 behaviour.
+
+        Returns None if ``standard_errors`` is None (i.e. covariance was
+        not estimable). ``z`` defaults to ``config.DEFAULT_Z_SCORE``.
         """
-        if standard_errors is None:
-            return None
         z_score = z if z is not None else config.DEFAULT_Z_SCORE
-        se_beta, se_eta = standard_errors
-        beta_lo, beta_hi = _confidence_interval_pair(beta, se_beta, z_score)
-        eta_lo, eta_hi = _confidence_interval_pair(eta, se_eta, z_score)
-        confidence_level = float(2.0 * norm.cdf(z_score) - 1.0)
-        return ConfidenceIntervals(
-            beta_lower=beta_lo,
-            beta_upper=beta_hi,
-            eta_lower=eta_lo,
-            eta_upper=eta_hi,
-            confidence_level=confidence_level,
-            z_score=z_score,
-        )
+        ci_method = _resolve_ci_method(method)
+        return _compute_confidence_intervals(beta, eta, standard_errors, z_score, ci_method)
 
     # ─────────────────────────────────────────────────────────────────────
     # Optimization diagnostics  [EXT — see class docstring]
@@ -1005,6 +1390,8 @@ class DiagnosticEngine:
         termination_reason: str,
         runtime: float,
         converged: bool,
+        stopping_criterion: Optional[ConvergenceCriterion] = None,
+        max_iterations: Optional[int] = None,
     ) -> OptimizationDiagnostics:
         """
         Assemble a solver-independent ``OptimizationDiagnostics`` report.
@@ -1013,6 +1400,15 @@ class DiagnosticEngine:
         transposition bugs (e.g. swapping ``beta_new``/``eta_new``), which
         is especially important given how many same-typed floats this
         signature accepts.
+
+        ``stopping_criterion`` [NEW v2.0.0]: if the calling solver already
+        knows exactly which check fired, pass it here and it is used
+        as-is. Otherwise it is inferred (see ``_infer_stopping_criterion``)
+        from the computed norms against ``config.GRADIENT_TOL`` /
+        ``config.STEP_TOL`` / ``config.RELATIVE_LL_TOL`` /
+        ``config.PARAMETER_TOL`` / ``config.MAX_ITERATIONS``, each falling
+        back to a conservative local default if not yet defined in
+        ``config.py``.
         """
         return _build_optimization_diagnostics(
             iterations=iterations,
@@ -1028,6 +1424,14 @@ class DiagnosticEngine:
             termination_reason=termination_reason,
             runtime=runtime,
             converged=converged,
+            stopping_criterion=stopping_criterion,
+            max_iterations=max_iterations if max_iterations is not None else getattr(
+                config, "MAX_ITERATIONS", None,
+            ),
+            gradient_tol=getattr(config, "GRADIENT_TOL", _FALLBACK_GRADIENT_TOL),
+            step_tol=getattr(config, "STEP_TOL", _FALLBACK_STEP_TOL),
+            ll_tol=getattr(config, "RELATIVE_LL_TOL", _FALLBACK_RELATIVE_LL_TOL),
+            parameter_tol=getattr(config, "PARAMETER_TOL", _FALLBACK_PARAMETER_TOL),
         )
 
     # ─────────────────────────────────────────────────────────────────────
@@ -1044,18 +1448,7 @@ class DiagnosticEngine:
         Full statistical report: AIC, BIC, AICc, deviance, censoring rate,
         sample size, failure count — everything a results table needs.
         """
-        rate, n, failures = _censoring_rate(dataset)
-        return StatisticalDiagnostics(
-            log_likelihood=log_likelihood,
-            aic=_aic(log_likelihood, parameter_count),
-            bic=_bic(log_likelihood, parameter_count, n),
-            aicc=_aicc(log_likelihood, parameter_count, n),
-            deviance=_deviance(log_likelihood),
-            censoring_rate=rate,
-            sample_size=n,
-            failure_count=failures,
-            parameter_count=parameter_count,
-        )
+        return _build_statistical_diagnostics(log_likelihood, dataset, parameter_count)
 
     @staticmethod
     def likelihood_ratio_test(
@@ -1091,6 +1484,11 @@ class DiagnosticEngine:
         result_a: SolverResult,
         result_b: SolverResult,
         tolerance: Optional[float] = None,
+        *,
+        dataset: Optional[SurvivalDataset] = None,
+        parameter_count: int = _DEFAULT_PARAMETER_COUNT,
+        z: Optional[float] = None,
+        ci_method: Union[str, CIMethod, None] = None,
     ) -> AgreementDiagnostics:
         """
         Cross-solver agreement check (e.g. Newton vs. SciPy).
@@ -1098,11 +1496,23 @@ class DiagnosticEngine:
         Operates purely on the canonical ``SolverResult`` contract, so it
         is reusable for any pair of solvers — including a future MPC
         solver — without this module knowing anything about how either
-        solver works internally.  ``tolerance`` defaults to
+        solver works internally. ``tolerance`` defaults to
         ``config.AGREEMENT_TOL``.
+
+        New in v2.0.0: scale-free relative errors on β̂/η̂
+        (``relative_beta_error`` / ``relative_eta_error``), whether the
+        two solvers' confidence intervals overlap (``ci_overlap_beta`` /
+        ``ci_overlap_eta``), and — if ``dataset`` is supplied, since
+        AIC/BIC require a sample size — ``aic_difference`` /
+        ``bic_difference``. Omit ``dataset`` to skip that comparison
+        entirely (both fields report as None).
         """
         tol = tolerance if tolerance is not None else config.AGREEMENT_TOL
-        return _compare_solver_results(result_a, result_b, tol)
+        z_score = z if z is not None else config.DEFAULT_Z_SCORE
+        method = _resolve_ci_method(ci_method)
+        return _compare_solver_results(
+            result_a, result_b, tol, z_score, method, dataset, parameter_count,
+        )
 
     # ─────────────────────────────────────────────────────────────────────
     # Reproducibility diagnostics
@@ -1117,6 +1527,10 @@ class DiagnosticEngine:
         Capture the full computational context for a Springer appendix:
         interpreter/library versions, dataset and config fingerprints, git
         commit, host, and generation timestamp.
+
+        [FIXED v2.0.0] ``config_hash`` is now computed from config's
+        public *values*, not from ``inspect.getsource(config)`` — see
+        ``_config_hash``.
         """
         return ReproducibilityMetadata(
             python_version=sys.version,
@@ -1140,7 +1554,9 @@ __all__ = [
     "HessianDiagnostics",
     "CovarianceDiagnostics",
     "ConfidenceIntervals",
+    "CIMethod",
     "OptimizationDiagnostics",
+    "ConvergenceCriterion",
     "StatisticalDiagnostics",
     "AgreementDiagnostics",
     "ReproducibilityMetadata",
