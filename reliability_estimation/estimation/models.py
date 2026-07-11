@@ -32,17 +32,16 @@ Architectural Refinements (v5.1)
   P5  ManifestEntry is a pure serialisation object composing ParameterEstimate
   P6  ParameterEstimate is the single source of truth for β̂, η̂, cov, SE, CI
 
-Why This Matters for Person 3 (MPC)
+Why This Matters for Numerical Methods (MPC)
 ────────────────────────────────────
-  Person 3 will later replace SolverResult with MPC-generated results.
+  Numerical Methods will later replace SolverResult with MPC-generated results.
   Nothing else changes — the interface contract is preserved.
 
-Why This Matters for Person 4 (Evaluation)
+Why This Matters for Orchestration & Evaluation (Evaluation)
 ──────────────────────────────────────────
-  Person 4 only needs FitResult.  Everything required for plots,
+  Orchestration & Evaluation only needs FitResult.  Everything required for plots,
   manifest, tables, and the paper already exists inside that object.
 
-Author  : Abhi  (Person 1 — Reliability & Data, GUHYA Project)
 Target  : IDSCS 2026 / Springer LNNS
 Version : 5.1.0
 """
@@ -59,7 +58,6 @@ from numpy.typing import NDArray
 
 from . import config
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  ENUMERATIONS                                                           ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
@@ -74,8 +72,7 @@ class SolverName(Enum):
 
     SCIPY = "scipy"
     NEWTON = "newton"
-    MPC = "mpc"  # Reserved for Person 3's MPC-based solver.
-
+    MPC = "mpc"  # Reserved for the Numerical Methods module's MPC-based solver.
 
 @unique
 class ValidationStatus(Enum):
@@ -90,7 +87,6 @@ class ValidationStatus(Enum):
     WARN = "warn"
     FAIL = "fail"
 
-
 @unique
 class ValidationSeverity(Enum):
     """Severity level for individual validation checks.
@@ -103,8 +99,6 @@ class ValidationSeverity(Enum):
     WARNING = "warning"
     ERROR = "error"
     CRITICAL = "critical"
-
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS  1 :  SurvivalDataset                                        ║
@@ -325,7 +319,6 @@ class SurvivalDataset:
             f"censoring={self.censoring_fraction:.1%})"
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS  2 :  FitTask                                                ║
 # ║                                                                         ║
@@ -374,7 +367,6 @@ class FitTask:
             f"n={self.dataset.n}, r={self.dataset.r})"
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS  3 :  ValidationCheck   [P4 — structured check objects]       ║
 # ║                                                                         ║
@@ -422,7 +414,6 @@ class ValidationCheck:
             f"ValidationCheck({self.name}: {icon} "
             f"[{self.severity.value}])"
         )
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS  4 :  ValidationResult                                       ║
@@ -499,7 +490,6 @@ class ValidationResult:
             f"n={self.n_observations}, r={self.n_failures}, "
             f"warnings={len(self.warnings)}, errors={len(self.errors)})"
         )
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS  5 :  LikelihoodContext                                      ║
@@ -681,7 +671,6 @@ class LikelihoodContext:
             f"sum_xb={self.sum_x_beta:.4f})"
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS  6 :  LikelihoodResult   [P2 — no β, η stored]               ║
 # ║                                                                         ║
@@ -752,8 +741,6 @@ class LikelihoodResult:
             f"LikelihoodResult(l={self.log_likelihood:.4f}, "
             f"n={self.n}, r={self.r}, β={self.beta:.4f}, η={self.eta:.1f})"
         )
-
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS  7 :  DerivativeResult                                       ║
@@ -846,7 +833,6 @@ class DerivativeResult:
             f"β={self.beta:.4f}, η={self.eta:.2f}{se_str})"
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS  7 :  OptimizationTraceEntry                                 ║
 # ║                                                                         ║
@@ -903,7 +889,6 @@ class OptimizationTraceEntry:
             "gradient_norm": round(self.gradient_norm, 10),
             "step_size": round(self.step_size, 10),
         }
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS  8 :  ParameterEstimate   [P6 — single source of truth]      ║
@@ -1079,7 +1064,6 @@ class ParameterEstimate:
             f"eta={self.eta:.2f}{se_str})"
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS  9 :  OptimizationMetadata   [P1 — split from SolverResult]  ║
 # ║                                                                         ║
@@ -1142,12 +1126,11 @@ class OptimizationMetadata:
             f"t={self.runtime_seconds:.3f}s)"
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS 10 :  SolverResult   [P1 — now composes estimate + meta]     ║
 # ║                                                                         ║
 # ║  The HEART of the engine.  Every solver returns exactly this.           ║
-# ║  Person 3 replaces this with MPC-generated results — nothing else      ║
+# ║  Numerical Methods replaces this with MPC-generated results — nothing else      ║
 # ║  in the pipeline changes.                                               ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 
@@ -1156,7 +1139,7 @@ class SolverResult:
     """Result of a Weibull MLE optimisation run.
 
     Both SciPy and Newton solvers return this identical structure.
-    This uniformity is what allows Person 3 (MPC) to swap in a
+    This uniformity is what allows Numerical Methods (MPC) to swap in a
     privacy-preserving solver without modifying any downstream code.
 
     Split into two concerns [P1]:
@@ -1239,12 +1222,11 @@ class SolverResult:
             f"{conv_str}, iters={self.iterations})"
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS 11 :  AgreementResult                                        ║
 # ║                                                                         ║
 # ║  Quantifies whether SciPy and Newton found the same optimum.           ║
-# ║  Person 4 uses this directly for the ground-truth manifest.             ║
+# ║  Orchestration & Evaluation uses this directly for the ground-truth manifest.             ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 
 @dataclass(frozen=True, slots=True)
@@ -1367,7 +1349,6 @@ class AgreementResult:
             f"d_ll={self.ll_difference:.6f})"
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS 12 :  InformationCriteria   [P3 — decomposed diagnostics]    ║
 # ║  DATACLASS 13 :  GoodnessOfFit         [P3]                             ║
@@ -1430,7 +1411,6 @@ class InformationCriteria:
 
     def __repr__(self) -> str:
         return f"InformationCriteria(AIC={self.aic:.2f}, BIC={self.bic:.2f})"
-
 
 @dataclass(frozen=True, slots=True)
 class GoodnessOfFit:
@@ -1498,7 +1478,6 @@ class GoodnessOfFit:
             f"p={self.ks_p_value:.4f})"
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS 14 :  DiagnosticResult   [P3 — composes sub-objects]         ║
 # ║                                                                         ║
@@ -1565,12 +1544,11 @@ class DiagnosticResult:
             f"KS [{ks_str}]{ci_str})"
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS 15 :  FitResult                                              ║
 # ║                                                                         ║
 # ║  Combines EVERYTHING for one (operator, component) fit.                 ║
-# ║  Person 4 only needs this object — nothing else.                        ║
+# ║  Orchestration & Evaluation only needs this object — nothing else.                        ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 
 @dataclass(frozen=True, slots=True)
@@ -1695,7 +1673,6 @@ class FitResult:
             f"beta={beta_str}, eta={eta_str}{agree_str})"
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS 16 :  ManifestEntry   [P5 — pure serialisation object]       ║
 # ║                                                                         ║
@@ -1716,8 +1693,8 @@ class ManifestEntry:
       * ``to_dict()``          — JSON serialisation
 
     Produced by manifest.py from a FitResult.  The manifest is the
-    authoritative record of estimated parameters — Person 3 (MPC)
-    uses it as the comparison target, and Person 4 (evaluation)
+    authoritative record of estimated parameters — Numerical Methods (MPC)
+    uses it as the comparison target, and Orchestration & Evaluation (evaluation)
     uses it for paper tables.
 
     Attributes
@@ -1853,7 +1830,6 @@ class ManifestEntry:
             f"solver={self.solver!r}{agree_str})"
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS 17 :  PipelineSummary                                         ║
 # ║                                                                         ║
@@ -1936,7 +1912,6 @@ class PipelineSummary:
             f"{self.n_warnings} warnings, "
             f"runtime={self.total_runtime_seconds:.1f}s)"
         )
-
 
 # ═════════════════════════════════════════════════════════════════════════════
 # NOTE: A DUPLICATE LikelihoodContext definition was removed from this file.

@@ -50,7 +50,6 @@ Public API  (4 functions — everything else is private)
     log_likelihood_from_context(ctx)              → LikelihoodResult
     negative_log_likelihood(dataset, beta, eta)   → float
 
-Author  : Abhi  (Person 1 — Reliability & Data, GUHYA Project)
 Target  : IDSCS 2026 / Springer LNNS
 Version : 5.2.0
 """
@@ -62,7 +61,6 @@ from numpy.typing import NDArray
 
 from . import config
 from .models import LikelihoodContext, LikelihoodResult, SurvivalDataset
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  PRIVATE — INPUT VALIDATION                                            ║
@@ -106,7 +104,6 @@ def _validate_inputs(
             "Cannot evaluate log-likelihood on zero observations."
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  PRIVATE — LOG-LIKELIHOOD COMPUTATION FROM CONTEXT                     ║
 # ║                                                                         ║
@@ -142,7 +139,6 @@ def _failure_term_from_context(ctx: LikelihoodContext) -> float:
         + (ctx.beta - 1.0) * ctx.sum_failure_log_times
     )
 
-
 def _survival_term_from_context(ctx: LikelihoodContext) -> float:
     """Compute the survival-function contribution from cached statistics.
 
@@ -163,7 +159,6 @@ def _survival_term_from_context(ctx: LikelihoodContext) -> float:
         The survival term (always ≤ 0).
     """
     return -ctx.sum_x_beta
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  PUBLIC API                                                             ║
@@ -204,7 +199,6 @@ def build_context(
     _validate_inputs(dataset, beta, eta)
     return LikelihoodContext.from_dataset(dataset, beta, eta)
 
-
 def log_likelihood_from_context(ctx: LikelihoodContext) -> LikelihoodResult:
     """Evaluate the Weibull log-likelihood from a precomputed context.
 
@@ -242,7 +236,6 @@ def log_likelihood_from_context(ctx: LikelihoodContext) -> LikelihoodResult:
         beta=ctx.beta,
         eta=ctx.eta,
     )
-
 
 def log_likelihood(
     dataset: SurvivalDataset,
@@ -319,7 +312,6 @@ def log_likelihood(
     """
     ctx = build_context(dataset, beta, eta)
     return log_likelihood_from_context(ctx)
-
 
 def negative_log_likelihood(
     dataset: SurvivalDataset,

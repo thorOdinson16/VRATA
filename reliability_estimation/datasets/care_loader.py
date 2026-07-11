@@ -29,7 +29,7 @@ Responsibilities
    per-farm summary.
 
 This module intentionally ignores SCADA telemetry (the hundreds of
-sensor/power/wind_speed columns) because Person 1's baseline Weibull
+sensor/power/wind_speed columns) because the Reliability Estimation module's baseline Weibull
 estimator only requires
 
     time_to_event      (-> "operating_hours" below)
@@ -91,7 +91,6 @@ __all__ = [
     "main",
 ]
 
-
 # =============================================================================
 # Logging Configuration
 # =============================================================================
@@ -103,7 +102,6 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
-
 # =============================================================================
 # Exceptions
 # =============================================================================
@@ -113,18 +111,14 @@ logger = logging.getLogger(__name__)
 # type (so existing code written against plain ValueError / FileNotFoundError
 # keeps working unmodified).
 
-
 class CAREDatasetError(Exception):
     """Base class for all errors raised by the CARE dataset loader."""
-
 
 class CAREDiscoveryError(CAREDatasetError, FileNotFoundError):
     """Raised when the CARE root, a wind farm, or an event file can't be found."""
 
-
 class CAREValidationError(CAREDatasetError, ValueError):
     """Raised when loaded CARE data fails a structural or integrity check."""
-
 
 # =============================================================================
 # Dataset Constants
@@ -157,7 +151,6 @@ STATUS_ANOMALY_CODE = 4
 TIMESERIES_METADATA_COLUMNS = ["time_stamp", "asset_id", "status_type_id"]
 TIMESERIES_REQUIRED_COLUMNS = ["time_stamp", "asset_id"]
 
-
 # =============================================================================
 # Canonical Schema
 # =============================================================================
@@ -187,7 +180,6 @@ CANONICAL_COLUMNS = [
     "event_observed",
 ]
 
-
 @dataclass
 class CanonicalEventRecord:
     """
@@ -212,7 +204,6 @@ class CanonicalEventRecord:
 
     def to_dict(self) -> Dict[str, object]:
         return {column: getattr(self, column) for column in _INTERNAL_COLUMNS}
-
 
 # =============================================================================
 # Component Mapping
@@ -249,7 +240,6 @@ COMPONENT_KEYWORDS = {
     "control": "Control",
 }
 
-
 # =============================================================================
 # Component Utilities
 # =============================================================================
@@ -285,7 +275,6 @@ def normalize_component(description: Optional[str]) -> str:
 
     return DEFAULT_COMPONENT
 
-
 # =============================================================================
 # Event Utilities
 # =============================================================================
@@ -298,7 +287,6 @@ def event_to_observed(label: object) -> int:
     anything else (in practice, "normal") -> 0 (censored)
     """
     return 1 if str(label).strip().lower() == "anomaly" else 0
-
 
 # =============================================================================
 # Time-Series Validation
@@ -363,7 +351,6 @@ def validate_sampling_interval(
 
     return float(n_irregular)
 
-
 # =============================================================================
 # Operating Time
 # =============================================================================
@@ -394,7 +381,6 @@ def compute_operating_hours(
     validate_sampling_interval(dataframe["time_stamp"], raise_on_error=strict)
     return len(dataframe) / 6.0
 
-
 def compute_elapsed_calendar_hours(dataframe: pd.DataFrame) -> float:
     """
     Compute the wall-clock hours spanned by an event window
@@ -407,7 +393,6 @@ def compute_elapsed_calendar_hours(dataframe: pd.DataFrame) -> float:
         return 0.0
     return (ts.max() - ts.min()).total_seconds() / 3600.0
 
-
 # =============================================================================
 # Dataset Validation
 # =============================================================================
@@ -418,7 +403,6 @@ def validate_required_columns(dataframe: pd.DataFrame, required: Sequence[str]) 
     if missing:
         raise CAREValidationError(f"Missing columns: {missing}")
 
-
 def validate_asset_id(dataframe: pd.DataFrame) -> str:
     """Ensure every CARE event's SCADA extract contains exactly one turbine."""
     assets = dataframe["asset_id"].unique()
@@ -428,7 +412,6 @@ def validate_asset_id(dataframe: pd.DataFrame) -> str:
             f"{list(assets)}"
         )
     return str(assets[0])
-
 
 def validate_event_info(dataframe: pd.DataFrame) -> None:
     """Validate a farm's event_info.csv against its known 7-column schema."""
@@ -441,13 +424,11 @@ def validate_event_info(dataframe: pd.DataFrame) -> None:
     ]
     validate_required_columns(dataframe, required)
 
-
 def validate_timeseries(dataframe: pd.DataFrame) -> None:
     """Validate a single per-event CARE SCADA extract."""
     validate_required_columns(dataframe, TIMESERIES_REQUIRED_COLUMNS)
     validate_asset_id(dataframe)
     validate_sampling_interval(dataframe["time_stamp"], raise_on_error=False)
-
 
 # =============================================================================
 # Path Utilities
@@ -512,7 +493,6 @@ def discover_care_root(start: Optional[Path] = None) -> Path:
         logger.info("  %s", farm.parent)
     return root
 
-
 def discover_farm_paths(care_root: Path) -> Dict[str, Path]:
     """
     Find each wind farm's directory under a known CARE root.
@@ -547,7 +527,6 @@ def discover_farm_paths(care_root: Path) -> Dict[str, Path]:
         farm_paths[farm_id] = farm_dir
 
     return dict(sorted(farm_paths.items()))
-
 
 # =============================================================================
 # CARELoader
@@ -941,7 +920,6 @@ class CARELoader:
         else:
             raise ValueError(f"Unsupported export format: {fmt!r}. Use 'parquet' or 'csv'.")
 
-
 # =============================================================================
 # Functional convenience API
 # =============================================================================
@@ -962,7 +940,6 @@ def load_care_dataset(
         farms=farms,
         strict_sampling=strict_sampling,
     ).load_all()
-
 
 # =============================================================================
 # CLI
@@ -1006,7 +983,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     return parser
 
-
 def main(argv: Optional[List[str]] = None) -> int:
     args = build_arg_parser().parse_args(argv)
     logger.setLevel(args.log_level)
@@ -1034,7 +1010,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     output_path = loader.export(canonical, args.output, fmt=args.format)
     print(f"\nCanonical dataset ({len(canonical)} events) written to: {output_path}")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

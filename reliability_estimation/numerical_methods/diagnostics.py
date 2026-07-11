@@ -17,7 +17,6 @@ from typing import Optional, Tuple
 
 from reliability_estimation.estimation.models import DerivativeResult
 
-
 @dataclass
 class DiagnosticResult:
     """
@@ -67,7 +66,6 @@ class DiagnosticResult:
                 f"  κ(H): {self.condition_number:.4e},\n"
                 f"  definiteness: {def_str}\n"
                 f")")
-
 
 def diagnostics(deriv_result: DerivativeResult) -> DiagnosticResult:
     """
@@ -159,7 +157,6 @@ def diagnostics(deriv_result: DerivativeResult) -> DiagnosticResult:
         observed_information=observed_information,
     )
 
-
 def eigenvalue_analysis(diag_result: DiagnosticResult) -> str:
     """
     Create human-readable summary of eigenvalue decomposition.
@@ -211,7 +208,6 @@ def eigenvalue_analysis(diag_result: DiagnosticResult) -> str:
     lines.append("=" * 70)
     
     return "\n".join(lines)
-
 
 def verify_convergence(diag_result: DiagnosticResult, 
                       tolerance: float = 1e-6) -> Tuple[bool, str]:

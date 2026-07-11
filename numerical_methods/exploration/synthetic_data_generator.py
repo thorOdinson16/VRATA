@@ -39,7 +39,6 @@ def generate_synthetic_operator_data(
         "true_eta": true_eta,
     }
 
-
 def write_to_csv(data, filepath="numerical_methods/exploration/synthetic_operator_data.csv"):
     """
     Writes failure + censored times to a CSV with columns:
@@ -58,7 +57,6 @@ def write_to_csv(data, filepath="numerical_methods/exploration/synthetic_operato
             writer.writerow([round(t, 3), 0])
 
     print(f"Wrote {len(data['failure_times']) + len(data['censored_times'])} rows to {filepath}")
-
 
 if __name__ == "__main__":
     data = generate_synthetic_operator_data()

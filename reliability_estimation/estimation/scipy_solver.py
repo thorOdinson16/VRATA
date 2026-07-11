@@ -53,7 +53,6 @@ Public API
     SciPySolver(dataset).fit()    → SolverResult
     fit_dataset(dataset)          → SolverResult   (convenience)
 
-Author  : Abhi  (Person 1 — Reliability & Data, GUHYA Project)
 Target  : IDSCS 2026 / Springer LNNS
 Version : 5.2.0
 """
@@ -79,7 +78,6 @@ from .models import (
     SolverResult,
     SurvivalDataset,
 )
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  ObjectiveEvaluator  — Issue 7                                          ║
@@ -181,7 +179,6 @@ class ObjectiveEvaluator:
         self._eval_count = 0
         self._cached_ctx = None
         self._cached_params = None
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  SolverResultBuilder  — Issue 8                                         ║
@@ -295,7 +292,6 @@ class SolverResultBuilder:
             inverse_hessian=cov,  # Covariance = inverse Fisher = inverse(-H)
         )
 
-
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  SciPySolver                                                            ║
 # ║                                                                         ║
@@ -335,7 +331,6 @@ class SciPySolver:
         self._dataset = dataset
         self._evaluator = ObjectiveEvaluator(dataset)
         self._builder = SolverResultBuilder(dataset)
-
 
     # ─────────────────────────────────────────────────────────────────────
     # Public API
@@ -423,7 +418,6 @@ class SciPySolver:
         # See mle_pipeline.py for validation logic.
 
         return result
-
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  CONVENIENCE FUNCTION                                                   ║
