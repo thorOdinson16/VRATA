@@ -133,6 +133,27 @@ class ValidationSeverity(Enum):
     CRITICAL = "critical"
 
 
+@unique
+class AgreementStatus(Enum):
+    """Cross-solver agreement status — disambiguates agreement computation outcomes.
+
+    PASS        — Both solvers converged AND all agreement tolerances satisfied.
+    FAIL        — Solvers disagree OR agreement tolerances violated.
+    NOT_COMPUTED— One or both solvers failed; agreement cannot be assessed.
+
+    This enum replaces the nullable boolean ``agreement_passed`` in AgreementResult,
+    which was ambiguous: did ``None`` mean "not yet computed" or "computation failed"?
+
+    Downstream consumers (manifest, report) can now distinguish:
+      - Operator with valid, passed agreement (export to manifest)
+      - Operator with computed but failed agreement (flag for review)
+      - Operator where agreement was impossible (missing solver result)
+    """
+    PASS = "pass"
+    FAIL = "fail"
+    NOT_COMPUTED = "not_computed"
+
+
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
 # ║  DATACLASS  1 :  SurvivalDataset                                        ║
@@ -1060,26 +1081,38 @@ class HessianDiagnostics:
         det(H)
     condition_number : float
         σ_max / σ_min
-    min_eigenvalue : float
+    minimum_eigenvalue : float
         Minimum eigenvalue of H
-    max_eigenvalue : float
+    maximum_eigenvalue : float
         Maximum eigenvalue of H
     is_negative_definite : bool
         All eigenvalues < 0 (required at a maximum of ℓ)
+    is_positive_definite : bool
+        All eigenvalues > 0
     is_ill_conditioned : bool
         cond(H) > config.HESSIAN_CONDITION_THRESHOLD
     is_singular : bool
         |det(H)| < config.HESSIAN_SINGULARITY_THRESHOLD
+    rank : int
+        Effective rank (eigenvalues significantly > 0)
+    spectral_radius : float
+        max(|eigenvalues|)
+    reciprocal_condition : float
+        σ_min / σ_max (inverse of condition number)
     """
-    is_symmetric: bool
-    symmetry_error: float
-    determinant: float
     condition_number: float
-    min_eigenvalue: float
-    max_eigenvalue: float
+    determinant: float
+    minimum_eigenvalue: float
+    maximum_eigenvalue: float
+    symmetry_error: float
     is_negative_definite: bool
-    is_ill_conditioned: bool
+    is_positive_definite: bool
     is_singular: bool
+    is_ill_conditioned: bool
+    is_symmetric: bool
+    rank: int
+    spectral_radius: float
+    reciprocal_condition: float
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
@@ -1330,6 +1363,53 @@ class ParameterEstimate:
             and config.ETA_MIN <= self.eta <= config.ETA_MAX
         )
 
+    def check_boundary_proximity(self, tolerance_fraction: float = 0.01) -> dict[str, bool]:
+        """Detect if parameters are suspiciously close to bounds (potential clipping).
+
+        Parameters at or very near boundary constraints may indicate:
+        - The true MLE is actually at the boundary (mathematically valid)
+        - The solver hit the bound and stopped (clipping, biases the estimate)
+
+        Parameters
+        ----------
+        tolerance_fraction : float
+            Fraction of the (bound width) to use as proximity threshold.
+            Default 0.01 = 1% of bound width. E.g., if BETA_MAX=50 and
+            BETA_MIN=1e-6, the threshold is ~0.5, so any β in [49.5, 50.0]
+            triggers a warning.
+
+        Returns
+        -------
+        dict[str, bool]
+            {
+              'beta_near_min': bool,     # β within tolerance_fraction of BETA_MIN
+              'beta_near_max': bool,     # β within tolerance_fraction of BETA_MAX
+              'eta_near_min': bool,      # η within tolerance_fraction of ETA_MIN
+              'eta_near_max': bool,      # η within tolerance_fraction of ETA_MAX
+              'is_clipped': bool,        # True if any parameter near a bound
+            }
+        """
+        beta_width = config.BETA_MAX - config.BETA_MIN
+        eta_width = config.ETA_MAX - config.ETA_MIN
+
+        beta_tol = beta_width * tolerance_fraction
+        eta_tol = eta_width * tolerance_fraction
+
+        beta_near_min = (self.beta - config.BETA_MIN) < beta_tol
+        beta_near_max = (config.BETA_MAX - self.beta) < beta_tol
+        eta_near_min = (self.eta - config.ETA_MIN) < eta_tol
+        eta_near_max = (config.ETA_MAX - self.eta) < eta_tol
+
+        is_clipped = beta_near_min or beta_near_max or eta_near_min or eta_near_max
+
+        return {
+            'beta_near_min': beta_near_min,
+            'beta_near_max': beta_near_max,
+            'eta_near_min': eta_near_min,
+            'eta_near_max': eta_near_max,
+            'is_clipped': is_clipped,
+        }
+
     def with_confidence_intervals(
         self,
         z: float = config.DEFAULT_Z_SCORE,
@@ -1550,11 +1630,29 @@ class SolverResult:
 
     def summary_dict(self) -> dict[str, Any]:
         """Return a JSON-serialisable summary."""
-        return {
+        summary = {
             "estimate": self.estimate.summary_dict(),
             "optimization": self.optimization.summary_dict(),
             "log_likelihood": round(self.log_likelihood, 8),
         }
+        # Add Hessian diagnostics if available (Issue #4)
+        if self.diagnostics is not None:
+            summary["hessian_diagnostics"] = {
+                "is_symmetric": self.diagnostics.is_symmetric,
+                "symmetry_error": round(float(self.diagnostics.symmetry_error), 10),
+                "determinant": round(float(self.diagnostics.determinant), 8),
+                "condition_number": round(float(self.diagnostics.condition_number), 4),
+                "minimum_eigenvalue": round(float(self.diagnostics.minimum_eigenvalue), 8),
+                "maximum_eigenvalue": round(float(self.diagnostics.maximum_eigenvalue), 8),
+                "is_negative_definite": self.diagnostics.is_negative_definite,
+                "is_positive_definite": self.diagnostics.is_positive_definite,
+                "is_ill_conditioned": self.diagnostics.is_ill_conditioned,
+                "is_singular": self.diagnostics.is_singular,
+                "rank": int(self.diagnostics.rank),
+                "spectral_radius": round(float(self.diagnostics.spectral_radius), 8),
+                "reciprocal_condition": round(float(self.diagnostics.reciprocal_condition), 10),
+            }
+        return summary
 
     def __repr__(self) -> str:
         conv_str = "CONV" if self.converged else "FAIL"
@@ -2059,8 +2157,9 @@ class ManifestEntry:
         Name of the primary solver that produced the estimate.
     converged : bool
         Whether the primary solver converged.
-    agreement_passed : bool | None
-        Cross-solver agreement verdict.  None if only one solver ran.
+    agreement_status : AgreementStatus
+        Cross-solver agreement verdict (PASS, FAIL, or NOT_COMPUTED).
+        Replaces nullable boolean to disambiguate "not computed" from "computed but failed".
     log_likelihood : float
         l(beta, eta) at the optimum.
     n_observations : int
@@ -2079,7 +2178,7 @@ class ManifestEntry:
     estimate: ParameterEstimate
     solver: str
     converged: bool
-    agreement_passed: Optional[bool]
+    agreement_status: AgreementStatus
     log_likelihood: float
     n_observations: int
     n_failures: int
@@ -2110,13 +2209,44 @@ class ManifestEntry:
 
         diagnostics_summary = diag.summary_dict() if diag is not None else {}
 
+        # ── Add Hessian diagnostics from primary solver (Issue #4) ──────
+        # Serialize Hessian diagnostics directly to avoid method call issues
+        if primary.diagnostics is not None:
+            diagnostics_summary["hessian_diagnostics"] = {
+                "is_symmetric": primary.diagnostics.is_symmetric,
+                "symmetry_error": round(float(primary.diagnostics.symmetry_error), 10),
+                "determinant": round(float(primary.diagnostics.determinant), 8),
+                "condition_number": round(float(primary.diagnostics.condition_number), 4),
+                "minimum_eigenvalue": round(float(primary.diagnostics.minimum_eigenvalue), 8),
+                "maximum_eigenvalue": round(float(primary.diagnostics.maximum_eigenvalue), 8),
+                "is_negative_definite": primary.diagnostics.is_negative_definite,
+                "is_positive_definite": primary.diagnostics.is_positive_definite,
+                "is_ill_conditioned": primary.diagnostics.is_ill_conditioned,
+                "is_singular": primary.diagnostics.is_singular,
+                "rank": int(primary.diagnostics.rank),
+                "spectral_radius": round(float(primary.diagnostics.spectral_radius), 8),
+                "reciprocal_condition": round(float(primary.diagnostics.reciprocal_condition), 10),
+            }
+
+        # Determine agreement status:
+        # - PASS if both solvers converged and agreement checks passed
+        # - FAIL if both solvers converged but agreement checks failed
+        # - NOT_COMPUTED if one or both solvers failed (agreement unreliable)
+        if agree is None:
+            # No agreement computed (one or both solvers failed)
+            agreement_status = AgreementStatus.NOT_COMPUTED
+        elif agree.passed:
+            agreement_status = AgreementStatus.PASS
+        else:
+            agreement_status = AgreementStatus.FAIL
+
         return cls(
             operator=fit.operator,
             component=fit.component,
             estimate=estimate,
             solver=primary.solver_name.value,
             converged=primary.converged,
-            agreement_passed=agree.passed if agree is not None else None,
+            agreement_status=agreement_status,
             log_likelihood=primary.log_likelihood,
             n_observations=fit.dataset.n,
             n_failures=fit.dataset.r,
@@ -2159,7 +2289,7 @@ class ManifestEntry:
             ),
             "solver": self.solver,
             "converged": self.converged,
-            "agreement_passed": self.agreement_passed,
+            "agreement_status": self.agreement_status.value,
             "log_likelihood": round(self.log_likelihood, 8),
             "n_observations": self.n_observations,
             "n_failures": self.n_failures,
@@ -2167,10 +2297,20 @@ class ManifestEntry:
             "metadata": self.metadata,
         }
 
+    @property
+    def beta(self) -> float:
+        """Get beta from the composed estimate (for validation access)."""
+        return self.estimate.beta
+
+    @property
+    def eta(self) -> float:
+        """Get eta from the composed estimate (for validation access)."""
+        return self.estimate.eta
+
     def __repr__(self) -> str:
         agree_str = (
-            f", agree={'PASS' if self.agreement_passed else 'FAIL'}"
-            if self.agreement_passed is not None
+            f", agree={self.agreement_status.value.upper()}"
+            if self.agreement_status != AgreementStatus.NOT_COMPUTED
             else ""
         )
         return (

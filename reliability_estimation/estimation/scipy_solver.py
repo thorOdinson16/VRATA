@@ -70,6 +70,7 @@ from scipy.optimize import minimize, OptimizeResult
 from . import config
 from . import derivatives as deriv_module
 from .likelihood import build_context, log_likelihood_from_context
+from .diagnostics import DiagnosticEngine
 from .models import (
     LikelihoodContext,
     OptimizationMetadata,
@@ -210,6 +211,7 @@ class SolverResultBuilder:
         elapsed: float = 0.0,
         solver_name: SolverName = SolverName.SCIPY,
         exception_message: str | None = None,
+        warnings: list[str] | None = None,
     ) -> SolverResult:
         """Build SolverResult with all required fields.
 
@@ -230,6 +232,8 @@ class SolverResultBuilder:
             Which solver produced this result.
         exception_message : str | None
             If provided, overrides the exit message with error information.
+        warnings : list[str] | None
+            Additional warnings to attach (e.g., boundary proximity warnings).
 
         Returns
         -------
@@ -287,12 +291,23 @@ class SolverResultBuilder:
         # ── Compute log-likelihood at optimum ─────────────────────────────
         ll_result = log_likelihood_from_context(ctx)
 
+        # ── Hessian diagnostics (Issue #4) ────────────────────────────────
+        hessian_diag = None
+        if deriv.hessian is not None:
+            try:
+                hessian_diag = DiagnosticEngine.diagnose_hessian(deriv.hessian)
+            except Exception:  # noqa: BLE001
+                # Hessian diagnostics failed; leave as None
+                pass
+
         # ── SolverResult ──────────────────────────────────────────────────
         return SolverResult(
             estimate=estimate,
             optimization=optimization,
             log_likelihood=ll_result.log_likelihood,
             inverse_hessian=cov,  # Covariance = inverse Fisher = inverse(-H)
+            warnings=warnings,
+            diagnostics=hessian_diag,
         )
 
 
@@ -367,11 +382,11 @@ class SciPySolver:
         ]
 
         # ── SciPy options ─────────────────────────────────────────────────
+        # NOTE: L-BFGS-B does NOT support 'disp' parameter (removed in scipy 1.17+)
         options: dict[str, Any] = {
             "maxiter": config.MAX_ITERATIONS,
             "ftol": config.ABS_TOL,
             "gtol": config.GRADIENT_TOL,
-            "disp": False,
         }
 
         # ── Reset evaluator ──────────────────────────────────────────────
@@ -407,6 +422,29 @@ class SciPySolver:
             beta_hat = x0[0]
             eta_hat = x0[1]
 
+        # ── Boundary proximity detection (Issue #3) ──────────────────────
+        # Check if parameters are suspiciously close to bounds (potential clipping)
+        warnings: list[str] = []
+        proximity_check = {
+            'beta': (beta_hat, config.BETA_MIN, config.BETA_MAX),
+            'eta': (eta_hat, config.ETA_MIN, config.ETA_MAX),
+        }
+        
+        for param_name, (value, min_bound, max_bound) in proximity_check.items():
+            width = max_bound - min_bound
+            tolerance = width * 0.02  # 2% of bound width
+            
+            if (value - min_bound) < tolerance:
+                warnings.append(
+                    f"{param_name} near lower bound ({min_bound}): "
+                    f"value={value:.6f}. May indicate boundary constraint."
+                )
+            elif (max_bound - value) < tolerance:
+                warnings.append(
+                    f"{param_name} near upper bound ({max_bound}): "
+                    f"value={value:.6f}. May indicate boundary constraint."
+                )
+
         result = self._builder.build(
             beta_hat=beta_hat,
             eta_hat=eta_hat,
@@ -415,6 +453,7 @@ class SciPySolver:
             elapsed=elapsed,
             solver_name=SolverName.SCIPY,
             exception_message=exception_message,
+            warnings=warnings if warnings else None,
         )
 
         # NOTE: Validation is the responsibility of the calling pipeline.

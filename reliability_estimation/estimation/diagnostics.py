@@ -166,7 +166,14 @@ from numpy.typing import NDArray
 from scipy.stats import chi2, norm
 
 from . import config
-from .models import SolverResult, SurvivalDataset
+from .models import (
+    SolverResult,
+    SurvivalDataset,
+    GoodnessOfFit,
+    InformationCriteria,
+    ParameterEstimate,
+    DiagnosticResult,
+)
 
 log = logging.getLogger(__name__)
 
@@ -943,9 +950,9 @@ def _deviance(log_likelihood: float) -> float:
 
 def _censoring_rate(dataset: SurvivalDataset) -> tuple[float, int, int]:
     """Returns (censoring_rate, sample_size, failure_count)."""
-    delta = np.asarray(dataset.delta)
-    n = int(delta.shape[0])
-    failures = int(np.sum(delta))
+    event = np.asarray(dataset.event)
+    n = int(event.shape[0])
+    failures = int(np.sum(event))
     rate = float(1.0 - failures / n) if n > 0 else float("nan")
     return rate, n, failures
 
@@ -1092,10 +1099,10 @@ def _compare_solver_results(
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def _dataset_hash(dataset: SurvivalDataset) -> str:
-    """SHA-256 prefix of (T, δ) byte content."""
+    """SHA-256 prefix of (time, event) byte content."""
     h = hashlib.sha256()
-    h.update(np.asarray(dataset.T).tobytes())
-    h.update(np.asarray(dataset.delta).tobytes())
+    h.update(np.asarray(dataset.time).tobytes())
+    h.update(np.asarray(dataset.event).tobytes())
     return h.hexdigest()[:_HASH_TRUNCATION_LENGTH]
 
 
@@ -1517,6 +1524,160 @@ class DiagnosticEngine:
     # ─────────────────────────────────────────────────────────────────────
     # Reproducibility diagnostics
     # ─────────────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def compute_goodness_of_fit(
+        dataset: SurvivalDataset,
+        result: SolverResult,
+    ) -> GoodnessOfFit:
+        """
+        Compute KS and Anderson-Darling goodness-of-fit statistics.
+
+        This is the ONLY place scipy.stats is imported. It produces
+        a GoodnessOfFit dataclass and returns it — no computation escapes
+        into the pipeline.
+
+        The Weibull CDF under (β̂, η̂) is used to transform the failure times
+        to uniform [0,1] residuals, then a one-sample KS test is applied.
+
+        Parameters
+        ----------
+        dataset : SurvivalDataset
+            The survival data used for estimation
+        result : SolverResult
+            The solver result containing estimated (β̂, η̂)
+
+        Returns
+        -------
+        GoodnessOfFit
+            KS and Anderson-Darling statistics
+        """
+        from scipy.stats import ks_1samp, weibull_min, anderson
+
+        beta_hat = result.estimate.beta
+        eta_hat = result.estimate.eta
+
+        # Use only uncensored failure times for GoF tests.
+        failure_mask = dataset.event == 1
+        t_failures = dataset.time[failure_mask]
+
+        if len(t_failures) < 3:
+            # Insufficient data for a meaningful GoF test.
+            log.debug(
+                "Insufficient failures (%d) for KS test on %s/%s; "
+                "returning degenerate GoF.",
+                len(t_failures), dataset.operator_id, dataset.component,
+            )
+            return GoodnessOfFit(
+                ks_statistic=0.0,
+                ks_p_value=1.0,
+                anderson_darling_statistic=None,
+                anderson_darling_critical=None,
+            )
+
+        # Weibull CDF transform: U_i = 1 − exp(−(t_i/η)^β)
+        # KS test: H₀: U_i ~ Uniform(0,1)
+        def weibull_cdf(t: np.ndarray) -> np.ndarray:
+            return weibull_min.cdf(t, c=beta_hat, scale=eta_hat)
+
+        ks_stat, ks_pval = ks_1samp(t_failures, weibull_cdf)
+
+        # Anderson-Darling (more sensitive to tail departures)
+        ad_stat: Optional[float] = None
+        ad_crit: Optional[float] = None
+        try:
+            # Transform to exponential residuals for AD test
+            uniform_residuals = weibull_cdf(t_failures)
+            # Clip to avoid log(0)
+            uniform_residuals = np.clip(uniform_residuals, 1e-12, 1 - 1e-12)
+            exp_residuals = -np.log(1.0 - uniform_residuals)
+            # scipy 1.17+ requires explicit method for p-value calculation
+            ad_result = anderson(exp_residuals, dist="expon", method="interpolate")
+            ad_stat = float(ad_result.statistic)
+            # Significance level: use 5% (index 2 in anderson output)
+            ad_crit = float(ad_result.critical_values[2])
+        except Exception as exc:  # noqa: BLE001
+            log.debug("Anderson-Darling test failed: %s", exc)
+
+        return GoodnessOfFit(
+            ks_statistic=float(ks_stat),
+            ks_p_value=float(ks_pval),
+            anderson_darling_statistic=ad_stat,
+            anderson_darling_critical=ad_crit,
+        )
+
+    @staticmethod
+    def build_diagnostic_result(
+        dataset: SurvivalDataset,
+        primary_result: SolverResult,
+    ) -> Optional[DiagnosticResult]:
+        """
+        Unified factory for DiagnosticResult.
+
+        Calls all diagnostic computations (information criteria, confidence
+        intervals, goodness-of-fit) and assembles them into a single result.
+
+        This is the ONLY method the pipeline should call for post-estimation
+        diagnostics. No manual construction of InformationCriteria,
+        GoodnessOfFit, or ParameterEstimate needed.
+
+        Parameters
+        ----------
+        dataset : SurvivalDataset
+            The survival data
+        primary_result : SolverResult
+            The primary solver result (must be converged)
+
+        Returns
+        -------
+        DiagnosticResult | None
+            None if primary_result did not converge
+        """
+        if primary_result is None or not primary_result.converged:
+            return None
+
+        # ── Information criteria (AIC, BIC) ───────────────────────────────
+        stat_diag = DiagnosticEngine.compute_information_criteria(
+            primary_result.log_likelihood,
+            dataset,
+        )
+        info_criteria = InformationCriteria(
+            aic=stat_diag.aic,
+            bic=stat_diag.bic,
+            log_likelihood=primary_result.log_likelihood,
+            n_parameters=2,
+            n_observations=dataset.n,
+        )
+
+        # ── Confidence intervals (Wald or Log-Wald) ──────────────────────
+        se = primary_result.estimate.standard_errors
+        ci_obj = DiagnosticEngine.compute_confidence_intervals(
+            beta=primary_result.estimate.beta,
+            eta=primary_result.estimate.eta,
+            standard_errors=se,
+        )
+
+        # ── ParameterEstimate with CIs ────────────────────────────────────
+        if ci_obj is not None and se is not None:
+            estimate_with_ci = ParameterEstimate(
+                beta=primary_result.estimate.beta,
+                eta=primary_result.estimate.eta,
+                covariance=primary_result.estimate.covariance,
+                standard_errors=se,
+                ci_beta=(ci_obj.beta_lower, ci_obj.beta_upper),
+                ci_eta=(ci_obj.eta_lower, ci_obj.eta_upper),
+            )
+        else:
+            estimate_with_ci = primary_result.estimate
+
+        # ── Goodness of fit (KS test) ─────────────────────────────────────
+        gof = DiagnosticEngine.compute_goodness_of_fit(dataset, primary_result)
+
+        return DiagnosticResult(
+            information_criteria=info_criteria,
+            goodness_of_fit=gof,
+            estimate=estimate_with_ci,
+        )
 
     @staticmethod
     def reproducibility_metadata(

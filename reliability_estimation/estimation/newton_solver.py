@@ -67,7 +67,7 @@ from .models import (
     SolverState,
 )
 from .objective import ObjectiveEvaluator, ObjectiveContext, NumericalOverflowError
-from ..numerical_methods.diagnostics import DiagnosticEngine
+from .diagnostics import DiagnosticEngine
 
 log = logging.getLogger(__name__)
 
@@ -305,6 +305,122 @@ class NewtonSolver:
     ) -> None:
         self._line_search:  LineSearchStrategy     = line_search or ArmijoLineSearch()
         self._evaluator:    Optional[ObjectiveEvaluator] = None
+        self._use_logspace: bool = config.OPTIMIZE_IN_LOGSPACE
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # COORDINATE TRANSFORMATION (Log-Space Optimization)
+    # ─────────────────────────────────────────────────────────────────────────
+
+    def _transform_gradient_to_logspace(
+        self,
+        gradient: np.ndarray,
+        beta: float,
+        eta: float,
+    ) -> np.ndarray:
+        """
+        Transform gradient from (β, η) space to (log β, log η) space.
+
+        Chain rule: ∂ℓ/∂(log θᵢ) = (∂ℓ/∂θᵢ) · θᵢ
+
+        Parameters
+        ----------
+        gradient : np.ndarray, shape (2,)
+            Original gradient in (β, η) space: [∂ℓ/∂β, ∂ℓ/∂η]
+        beta : float
+            Current β value
+        eta : float
+            Current η value
+
+        Returns
+        -------
+        np.ndarray, shape (2,)
+            Transformed gradient in log-space: [β·∂ℓ/∂β, η·∂ℓ/∂η]
+        """
+        if not self._use_logspace:
+            return gradient
+        return np.array([
+            beta * gradient[0],
+            eta * gradient[1],
+        ])
+
+    def _transform_hessian_to_logspace(
+        self,
+        hessian: np.ndarray,
+        beta: float,
+        eta: float,
+        gradient: np.ndarray,
+    ) -> np.ndarray:
+        """
+        Transform Hessian from (β, η) space to (log β, log η) space.
+
+        Chain rule for Hessian (for x = log θ, y = log φ):
+            ∂²ℓ/∂x∂y = ∂²ℓ/∂θ∂φ · θ·φ + ∂ℓ/∂φ · δ(θ,φ)
+
+        For the Weibull MLE with independent β and η, this simplifies.
+        Diagonal adjustment applies when θ=φ (same parameter).
+
+        Parameters
+        ----------
+        hessian : np.ndarray, shape (2, 2)
+            Original Hessian in (β, η) space
+        beta : float
+            Current β value
+        eta : float
+            Current η value
+        gradient : np.ndarray, shape (2,)
+            Gradient in original space (for diagonal correction)
+
+        Returns
+        -------
+        np.ndarray, shape (2, 2)
+            Transformed Hessian in log-space
+        """
+        if not self._use_logspace:
+            return hessian
+
+        # H_log[i,j] = θᵢ · θⱼ · H[i,j] + (if i==j: ∂ℓ/∂θᵢ · δᵢⱼ)
+        H_log = hessian.copy()
+        H_log[0, 0] = beta * beta * hessian[0, 0] + gradient[0]      # ∂²/∂(logβ)²
+        H_log[0, 1] = beta * eta * hessian[0, 1]                      # ∂²/∂(logβ)∂(logη)
+        H_log[1, 0] = eta * beta * hessian[1, 0]                      # ∂²/∂(logη)∂(logβ)
+        H_log[1, 1] = eta * eta * hessian[1, 1] + gradient[1]         # ∂²/∂(logη)²
+
+        return H_log
+
+    def _apply_step_in_logspace(
+        self,
+        beta: float,
+        eta: float,
+        step: np.ndarray,
+    ) -> tuple[float, float]:
+        """
+        Apply optimization step in log-space, return updated parameters in original space.
+
+        In log-space: x_new = x_old + step
+        In original: θ_new = exp(log θ_old + step) = θ_old · exp(step)
+
+        Parameters
+        ----------
+        beta : float
+            Current β value
+        eta : float
+            Current η value
+        step : np.ndarray, shape (2,)
+            Step in log-space coordinates
+
+        Returns
+        -------
+        tuple[float, float]
+            (beta_new, eta_new) in original space
+        """
+        if not self._use_logspace:
+            return beta + step[0], eta + step[1]
+
+        # Apply multiplicative update: θ_new = θ_old · exp(step)
+        beta_new = beta * np.exp(step[0])
+        eta_new = eta * np.exp(step[1])
+
+        return beta_new, eta_new
 
     # ─────────────────────────────────────────────────────────────────────────
     # PUBLIC ENTRY POINT
@@ -313,6 +429,10 @@ class NewtonSolver:
     def fit(self, dataset: SurvivalDataset) -> SolverResult:
         """
         Execute the full Newton-Raphson optimization.
+
+        Uses log-space (log β, log η) optimization if OPTIMIZE_IN_LOGSPACE
+        is True in config, which typically improves convergence on difficult
+        datasets by improving numerical conditioning and reducing oscillation.
 
         Parameters
         ----------
@@ -325,6 +445,14 @@ class NewtonSolver:
         run_start      = time.perf_counter()
         self._evaluator = ObjectiveEvaluator(dataset)
         trace: list[OptimizationTraceEntry] = []
+
+        if self._use_logspace:
+            log.info(
+                "Newton solver using log-space optimization (β̂, η̂) → (log β̂, log η̂) "
+                "for improved numerical stability."
+            )
+        else:
+            log.info("Newton solver using standard (β̂, η̂) parameter space.")
 
         # ── 1. Initialize ─────────────────────────────────────────────────────
         state = self._initialize(dataset)
@@ -469,30 +597,43 @@ class NewtonSolver:
         Compute the search direction with full Hessian quality verification.
         Priority 3.
 
+        Supports both (β, η) and log(β, η) optimization spaces via coordinate
+        transformation. If OPTIMIZE_IN_LOGSPACE is True, gradient and Hessian
+        are transformed to log-space before solving; the direction returned
+        is in log-space coordinates.
+
         Decision tree
         -------------
-        1. Diagnose H.
-        2. If H is singular or ill-conditioned → gradient ascent immediately.
-        3. Solve (−H)p = ∇ℓ with np.linalg.solve (never inv()).
-        4. Verify ∇ℓᵀp > 0 (ascent direction).
-        5. If not → gradient ascent.
+        1. Transform gradient/Hessian to log-space (if enabled).
+        2. Diagnose transformed H.
+        3. If H is singular or ill-conditioned → gradient ascent immediately.
+        4. Solve (−H)p = ∇ℓ with np.linalg.solve (never inv()).
+        5. Verify ∇ℓᵀp > 0 (ascent direction).
+        6. If not → gradient ascent.
 
         Returns
         -------
         direction  : np.ndarray (2,)
+            Search direction (in log-space if OPTIMIZE_IN_LOGSPACE is True)
         hdiag      : HessianDiagnostics
+            Diagnostics of the (possibly transformed) Hessian
         dir_method : DirectionMethod
         """
         H  = state.hessian
         g  = state.gradient
         gn = state.gradient_norm
 
-        hdiag = DiagnosticEngine.hessian_diagnostics(H)
+        # ── Coordinate transformation to log-space (if enabled) ───────────────
+        g_work = self._transform_gradient_to_logspace(g, state.beta, state.eta)
+        H_work = self._transform_hessian_to_logspace(H, state.beta, state.eta, g)
+
+        hdiag = DiagnosticEngine.diagnose_hessian(H_work)
 
         log.debug(
-            "Hessian @ iter %d: cond=%.2e  det=%.4e  "
+            "Hessian @ iter %d %s: cond=%.2e  det=%.4e  "
             "neg_def=%s  ill_cond=%s  singular=%s",
             state.iteration,
+            "(log-space)" if self._use_logspace else "",
             hdiag.condition_number, hdiag.determinant,
             hdiag.is_negative_definite, hdiag.is_ill_conditioned, hdiag.is_singular,
         )
@@ -506,21 +647,21 @@ class NewtonSolver:
                 state.iteration, label,
                 hdiag.condition_number, hdiag.determinant,
             )
-            return g / (gn + _EPS), hdiag, DirectionMethod.GRADIENT_ASCENT
+            return g_work / (np.linalg.norm(g_work) + _EPS), hdiag, DirectionMethod.GRADIENT_ASCENT
 
         # ── Newton solve: (−H) p = g  ─────────────────────────────────────────
         try:
-            p = np.linalg.solve(-H, g)
+            p = np.linalg.solve(-H_work, g_work)
         except np.linalg.LinAlgError as exc:
             log.warning(
                 "Iter %d: np.linalg.solve failed (%s). "
                 "Falling back to gradient ascent.",
                 state.iteration, exc,
             )
-            return g / (gn + _EPS), hdiag, DirectionMethod.GRADIENT_ASCENT
+            return g_work / (np.linalg.norm(g_work) + _EPS), hdiag, DirectionMethod.GRADIENT_ASCENT
 
         # ── Ascent-direction verification ─────────────────────────────────────
-        dd = float(np.dot(g, p))
+        dd = float(np.dot(g_work, p))
         if dd <= 0.0:
             log.warning(
                 "Iter %d: Newton direction is not an ascent direction "
@@ -528,7 +669,7 @@ class NewtonSolver:
                 "Falling back to gradient ascent.",
                 state.iteration, dd,
             )
-            return g / (gn + _EPS), hdiag, DirectionMethod.GRADIENT_ASCENT
+            return g_work / (np.linalg.norm(g_work) + _EPS), hdiag, DirectionMethod.GRADIENT_ASCENT
 
         return p, hdiag, DirectionMethod.NEWTON
 
@@ -543,7 +684,12 @@ class NewtonSolver:
         dir_method: DirectionMethod,
     ) -> LineSearchResult:
         """
-        Three-level globalization cascade.  Priority 4.
+        Three-level globalization cascade with log-space support.  Priority 4.
+
+        If OPTIMIZE_IN_LOGSPACE is enabled, the direction is in log-space.
+        This method converts it to parameter-space for the actual line search,
+        which operates on (β, η) directly. The conversion uses multiplicative
+        updates: θ_new = θ_old · exp(α * direction).
 
         Level 1  Newton direction       + Armijo   (α₀ = 1.0)
         Level 2  Damped Newton          + Armijo   (α₀ = DAMPED_NEWTON_INITIAL_ALPHA)
@@ -552,11 +698,27 @@ class NewtonSolver:
         Level 2 is only attempted when a true Newton direction was computed;
         gradient-ascent directions skip directly from Level 1 to Level 3.
         """
-        dd = float(np.dot(state.gradient, direction))
+        # If in log-space, convert direction to parameter-space
+        # In log-space, step is: Δ = (Δ_logβ, Δ_logη)
+        # In parameter-space, this translates to: (Δβ, Δη) = (β*exp(Δ_logβ) - β, η*exp(Δ_logη) - η)
+        # But line search applies (β,η) + α*(Δβ, Δη), so we need to convert
+        if self._use_logspace:
+            # direction is (Δ_logβ, Δ_logη)
+            # At α=1, we want (β_new, η_new) = (β*exp(Δ_logβ), η*exp(Δ_logη))
+            # Line search will compute: (β, η) + α*direction_param
+            # So: direction_param = (β*exp(Δ_logβ) - β, η*exp(Δ_logη) - η) at α=1
+            direction_param = np.array([
+                state.beta * (np.exp(direction[0]) - 1.0),
+                state.eta * (np.exp(direction[1]) - 1.0),
+            ])
+        else:
+            direction_param = direction
+
+        dd = float(np.dot(state.gradient, direction_param))
 
         # ── Level 1: Standard Armijo ──────────────────────────────────────────
         ls = self._line_search.search(
-            self._evaluator, state, direction, dd, initial_alpha=1.0
+            self._evaluator, state, direction_param, dd, initial_alpha=1.0
         )
         if ls.accepted:
             ls.direction_method = dir_method
@@ -571,7 +733,7 @@ class NewtonSolver:
                 state.iteration, config.DAMPED_NEWTON_INITIAL_ALPHA,
             )
             ls = self._line_search.search(
-                self._evaluator, state, direction, dd,
+                self._evaluator, state, direction_param, dd,
                 initial_alpha=config.DAMPED_NEWTON_INITIAL_ALPHA,
             )
             if ls.accepted:
@@ -701,7 +863,7 @@ class NewtonSolver:
 
         # ── Criterion 3: Relative LL improvement ──────────────────────────────
         if prev_ll is not None:
-            rel_ll = DiagnosticEngine.relative_ll_improvement(state.log_likelihood, prev_ll)
+            rel_ll = DiagnosticEngine.relative_ll_change(state.log_likelihood, prev_ll)
             if rel_ll < config.LL_REL_TOL:
                 log.info(
                     "Convergence [Criterion 3 — Likelihood]: "
@@ -713,7 +875,7 @@ class NewtonSolver:
 
         # ── Criterion 4: Relative parameter change ────────────────────────────
         if prev_params is not None:
-            rel_p = DiagnosticEngine.relative_param_change(
+            rel_p = DiagnosticEngine.relative_parameter_change(
                 state.beta, state.eta, prev_params[0], prev_params[1]
             )
             if rel_p < config.PARAM_REL_TOL:
@@ -741,7 +903,14 @@ class NewtonSolver:
         final_obj = self._evaluator.evaluate(
             state.beta, state.eta, compute_grad=True, compute_hess=True
         )
-        cov = DiagnosticEngine.covariance(final_obj.raw_context)
+        # Covariance is computed by derivatives.py (the inversion authority),
+        # not DiagnosticEngine (which only diagnoses an existing matrix).
+        from . import derivatives as deriv_module
+        raw_ctx = final_obj.raw_context
+        try:
+            cov = deriv_module.covariance(raw_ctx)
+        except Exception:  # noqa: BLE001
+            cov = None
 
         state.raw_context    = final_obj.raw_context
         state.hessian        = final_obj.hessian
@@ -772,7 +941,7 @@ class NewtonSolver:
         """
         runtime = time.perf_counter() - run_start
         cov     = state.covariance
-        se      = DiagnosticEngine.standard_errors(cov) if cov is not None else None
+        se      = DiagnosticEngine.compute_standard_errors(cov) if cov is not None else None
 
         estimate = ParameterEstimate(
             beta=state.beta, eta=state.eta,
@@ -807,7 +976,33 @@ class NewtonSolver:
             optimization=meta,
             log_likelihood=state.log_likelihood,
             inverse_hessian=cov,
+            diagnostics=state.hessian_diagnostics,
         )
+
+        # ── Boundary proximity detection (Issue #3) ──────────────────────
+        # Check if parameters are suspiciously close to bounds (potential clipping)
+        if result.estimate is not None:
+            proximity_check = result.estimate.check_boundary_proximity(tolerance_fraction=0.02)
+            if proximity_check['is_clipped']:
+                clipping_details = []
+                if proximity_check['beta_near_min']:
+                    clipping_details.append(f"β near BETA_MIN ({config.BETA_MIN})")
+                if proximity_check['beta_near_max']:
+                    clipping_details.append(f"β near BETA_MAX ({config.BETA_MAX})")
+                if proximity_check['eta_near_min']:
+                    clipping_details.append(f"η near ETA_MIN ({config.ETA_MIN})")
+                if proximity_check['eta_near_max']:
+                    clipping_details.append(f"η near ETA_MAX ({config.ETA_MAX})")
+                
+                warning_msg = (
+                    f"Parameter estimate is near optimization boundary (within 2% of bound width): "
+                    f"{'; '.join(clipping_details)}. The MLE may be at a hard constraint "
+                    f"rather than at a true maximum. Recommend manual review."
+                )
+                
+                # Use object.__setattr__ to update frozen dataclass
+                warnings_list = [warning_msg]
+                object.__setattr__(result, 'warnings', warnings_list)
 
         # NOTE: Agreement checking and reproducibility metadata are
         # pipeline's responsibility, not the solver's.
