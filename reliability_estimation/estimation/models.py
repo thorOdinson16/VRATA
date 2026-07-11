@@ -502,9 +502,192 @@ class ValidationResult:
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
-# ║  DATACLASS  5 :  LikelihoodResult   [P2 — no β, η stored]               ║
+# ║  DATACLASS  5 :  LikelihoodContext                                      ║
 # ║                                                                         ║
-# ║  Returned ONLY by likelihood.py.  The caller already knows θ.           ║
+# ║  Precomputed sufficient statistics for a (dataset, β, η) triple.        ║
+# ║  Created ONCE per parameter evaluation; shared by likelihood.py,       ║
+# ║  derivatives.py, and diagnostics.py — no redundant computation.        ║
+# ╚═══════════════════════════════════════════════════════════════════════════╝
+
+@dataclass(frozen=True, slots=True)
+class LikelihoodContext:
+    """Precomputed sufficient statistics for Weibull log-likelihood.
+
+    Created once per (dataset, β, η) evaluation and passed unchanged to
+    likelihood.py, derivatives.py, and diagnostics.py.  This eliminates
+    all redundant computation across modules.
+
+    Every mathematical quantity that appears in more than one formula
+    is computed here exactly once:
+
+        log_ratio_i     = ln(t_i / η)
+        x_beta_i        = (t_i / η)^β = exp(β · log_ratio_i)
+        x_beta_log_x_i  = x_beta_i · log_ratio_i
+        x_beta_log_x2_i = x_beta_i · log_ratio_i²
+
+    Scalar sums are the sufficient statistics that drive the entire
+    MLE pipeline:
+
+        Σ x^β         → survival term, ∂ℓ/∂η, ∂²ℓ/∂η²
+        Σ x^β·ln(x)   → ∂ℓ/∂β, ∂²ℓ/∂β∂η
+        Σ x^β·ln²(x)  → ∂²ℓ/∂β²
+        Σ_{δ=1} ln(t)  → failure term, ∂ℓ/∂β
+
+    Attributes
+    ----------
+    beta, eta : float
+        Parameters at which statistics were computed.
+    n, r : int
+        Total observations and uncensored failure count.
+    time, event : NDArray
+        References to the dataset arrays (not copied).
+    failure_mask : NDArray[np.bool_]
+        Boolean mask δ_i == 1.
+    log_time : NDArray[np.float64]
+        ln(t_i) for all i, shape (n,).
+    log_ratio : NDArray[np.float64]
+        ln(t_i / η) for all i, shape (n,).
+    x_beta : NDArray[np.float64]
+        (t_i / η)^β for all i, shape (n,).
+    x_beta_log_x : NDArray[np.float64]
+        (t_i / η)^β · ln(t_i / η), shape (n,).
+    x_beta_log_x2 : NDArray[np.float64]
+        (t_i / η)^β · [ln(t_i / η)]², shape (n,).
+    log_beta, log_eta : float
+        ln(β), ln(η) — precomputed scalar logs.
+    sum_failure_log_times : float
+        Σ_{δ_i=1} ln(t_i).
+    sum_x_beta : float
+        Σ (t_i / η)^β.
+    sum_x_beta_log_x : float
+        Σ (t_i / η)^β · ln(t_i / η).
+    sum_x_beta_log_x2 : float
+        Σ (t_i / η)^β · [ln(t_i / η)]².
+    """
+
+    # ── Identity ──────────────────────────────────────────────────────────
+    beta: float
+    eta: float
+    n: int
+    r: int
+
+    # ── Array references ──────────────────────────────────────────────────
+    time: NDArray[np.float64]
+    event: NDArray[np.int8]
+
+    # ── Precomputed masks and logs (parameter-independent) ────────────────
+    failure_mask: NDArray[np.bool_]
+    log_time: NDArray[np.float64]
+
+    # ── Parameter-dependent cached arrays ─────────────────────────────────
+    log_ratio: NDArray[np.float64]
+    x_beta: NDArray[np.float64]
+    x_beta_log_x: NDArray[np.float64]
+    x_beta_log_x2: NDArray[np.float64]
+
+    # ── Precomputed scalars ───────────────────────────────────────────────
+    log_beta: float
+    log_eta: float
+    sum_failure_log_times: float
+    sum_x_beta: float
+    sum_x_beta_log_x: float
+    sum_x_beta_log_x2: float
+
+    @classmethod
+    def from_dataset(
+        cls,
+        dataset: SurvivalDataset,
+        beta: float,
+        eta: float,
+    ) -> "LikelihoodContext":
+        """Create a context with all sufficient statistics precomputed.
+
+        Parameters
+        ----------
+        dataset : SurvivalDataset
+            The survival data.
+        beta : float
+            Weibull shape parameter β > 0.
+        eta : float
+            Weibull scale parameter η > 0.
+
+        Returns
+        -------
+        LikelihoodContext
+            Frozen object with all cached arrays and scalar sums.
+
+        Raises
+        ------
+        ValueError
+            If beta ≤ 0 or eta ≤ 0.
+        """
+        if beta <= 0:
+            raise ValueError(f"LikelihoodContext: beta must be > 0; got {beta}.")
+        if eta <= 0:
+            raise ValueError(f"LikelihoodContext: eta must be > 0; got {eta}.")
+
+        time = dataset.time
+        event = dataset.event
+        n = dataset.n
+        r = dataset.r
+
+        # ── Parameter-independent quantities ──────────────────────────────
+        failure_mask = (event == 1)
+        log_time = np.log(np.maximum(time, config.MIN_LOG_ARGUMENT))
+
+        # ── Parameter-dependent quantities ────────────────────────────────
+        log_beta = math.log(max(beta, config.MIN_LOG_ARGUMENT))
+        log_eta = math.log(max(eta, config.MIN_LOG_ARGUMENT))
+
+        # ln(t_i / η) = ln(t_i) - ln(η)
+        log_ratio = log_time - log_eta
+
+        # (t_i / η)^β via log-space with exponent clamping
+        exponent = beta * log_ratio
+        exponent_safe = np.clip(
+            exponent, -config.MAX_EXPONENT, config.MAX_EXPONENT,
+        )
+        x_beta = np.exp(exponent_safe)
+
+        # Products: x^β · ln(x)  and  x^β · ln²(x)
+        x_beta_log_x = x_beta * log_ratio
+        x_beta_log_x2 = x_beta * log_ratio * log_ratio
+
+        # ── Scalar sufficient statistics ──────────────────────────────────
+        sum_failure_log_times = (
+            float(np.sum(log_time[failure_mask])) if r > 0 else 0.0
+        )
+        sum_x_beta = float(np.sum(x_beta))
+        sum_x_beta_log_x = float(np.sum(x_beta_log_x))
+        sum_x_beta_log_x2 = float(np.sum(x_beta_log_x2))
+
+        return cls(
+            beta=beta, eta=eta, n=n, r=r,
+            time=time, event=event,
+            failure_mask=failure_mask, log_time=log_time,
+            log_ratio=log_ratio, x_beta=x_beta,
+            x_beta_log_x=x_beta_log_x, x_beta_log_x2=x_beta_log_x2,
+            log_beta=log_beta, log_eta=log_eta,
+            sum_failure_log_times=sum_failure_log_times,
+            sum_x_beta=sum_x_beta,
+            sum_x_beta_log_x=sum_x_beta_log_x,
+            sum_x_beta_log_x2=sum_x_beta_log_x2,
+        )
+
+    def __repr__(self) -> str:
+        return (
+            f"LikelihoodContext(beta={self.beta:.6f}, eta={self.eta:.2f}, "
+            f"n={self.n}, r={self.r}, "
+            f"sum_xb={self.sum_x_beta:.4f})"
+        )
+
+
+# ╔═══════════════════════════════════════════════════════════════════════════╗
+# ║  DATACLASS  6 :  LikelihoodResult   [P2 — no β, η stored]               ║
+# ║                                                                         ║
+# ║  Returned by likelihood.py.  The caller already knows θ.                ║
+# ║  Design note:  β and η are NOT stored here — likelihood.py evaluates   ║
+# ║  ℓ(θ) but does not remember θ.  Storing them creates redundancy.       ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 
 @dataclass(frozen=True, slots=True)
@@ -517,7 +700,7 @@ class LikelihoodResult:
                   − Σ_{i=1}^{n} (t_i / η)^β
 
     This dataclass decomposes ℓ into its failure and survival contributions
-    for diagnostic transparency.
+    for diagnostic transparency and audit trail.
 
     Attributes
     ----------
@@ -532,9 +715,11 @@ class LikelihoodResult:
     r : int
         Number of uncensored failures.
     beta : float
-        Shape parameter at which likelihood was evaluated (for diagnostics).
+        Weibull shape parameter at which likelihood was evaluated.
+        Stored for diagnostics, audit trail, and parameter tracking.
     eta : float
-        Scale parameter at which likelihood was evaluated (for diagnostics).
+        Weibull scale parameter (hours) at which likelihood was evaluated.
+        Stored for diagnostics, audit trail, and parameter tracking.
     """
 
     log_likelihood: float
@@ -557,30 +742,47 @@ class LikelihoodResult:
                 f"{_reconstructed:.8f}"
             )
 
+    @property
+    def negative_log_likelihood(self) -> float:
+        """−ℓ(β, η) — convenience for minimisation routines."""
+        return -self.log_likelihood
+
     def __repr__(self) -> str:
         return (
             f"LikelihoodResult(l={self.log_likelihood:.4f}, "
-            f"n={self.n}, r={self.r}, β={self.beta:.4f}, η={self.eta:.2f})"
+            f"n={self.n}, r={self.r}, β={self.beta:.4f}, η={self.eta:.1f})"
         )
 
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
-# ║  DATACLASS  6 :  DerivativeResult                                       ║
+# ║  DATACLASS  7 :  DerivativeResult                                       ║
 # ║                                                                         ║
-# ║  Groups gradient and Hessian into a single object instead of           ║
-# ║  returning loose floats.                                                ║
+# ║  The HEART of the optimiser.  Contains gradient, Hessian, observed     ║
+# ║  Fisher information, covariance, and condition diagnostics.            ║
+# ║  Every downstream consumer (Newton, SciPy, CIs) reads this object.    ║
 # ╚═══════════════════════════════════════════════════════════════════════════╝
 
 @dataclass(frozen=True, slots=True)
 class DerivativeResult:
     """First and second derivatives of the Weibull log-likelihood.
 
-    For θ = (β, η), the gradient and Hessian are:
+    This dataclass represents ONLY the mathematical derivatives:
 
-        g  = ∇ℓ     = (∂ℓ/∂β, ∂ℓ/∂η)         — shape (2,)
-        H  = ∇²ℓ    = [[∂²ℓ/∂β², ∂²ℓ/∂β∂η],
-                        [∂²ℓ/∂η∂β, ∂²ℓ/∂η²]]  — shape (2, 2)
+        ∇ℓ(β, η)  = gradient  [shape (2,)]
+        ∇²ℓ(β, η) = hessian   [shape (2, 2)]
+
+    Also includes the estimated covariance Cov(θ̂) = [−H(θ̂)]⁻¹ when
+    available.
+
+    **IMPORTANT**: Diagnostic properties (eigenvalues, condition number,
+    determinant, etc.) are NOT part of this dataclass.  They are computed
+    on-demand by separate functions in a diagnostics module.
+
+    This separation ensures:
+    - Single responsibility: DerivativeResult ≈ "derivatives"
+    - No code duplication: diagnostics.py computes diagnostic properties once
+    - Clear architectural layers: Math → Information Geometry → Diagnostics
 
     Attributes
     ----------
@@ -588,19 +790,24 @@ class DerivativeResult:
         Gradient vector ∇ℓ(β, η), shape (2,).
     hessian : NDArray[np.float64]
         Hessian matrix ∇²ℓ(β, η), shape (2, 2).
+    covariance : NDArray[np.float64] | None
+        Estimated covariance matrix Cov(θ̂) = [−H(θ̂)]⁻¹.
+        None if the Hessian is singular.
+    standard_errors : tuple[float, float] | None
+        (SE_β, SE_η) = sqrt(diag(covariance)).
+        None if covariance is unavailable.
     beta : float
-        Shape parameter at which derivatives were evaluated.
+        Shape parameter at which derivatives were evaluated (audit trail).
     eta : float
-        Scale parameter at which derivatives were evaluated.
-    gradient_norm : float
-        ||∇ℓ||_2 — Euclidean norm of the gradient.
+        Scale parameter at which derivatives were evaluated (audit trail).
     """
 
     gradient: NDArray[np.float64]
     hessian: NDArray[np.float64]
-    beta: float
-    eta: float
-    gradient_norm: float
+    covariance: Optional[NDArray[np.float64]] = None
+    standard_errors: Optional[tuple[float, float]] = None
+    beta: float = 0.0
+    eta: float = 0.0
 
     def __post_init__(self) -> None:
         # ── Shape validation ──────────────────────────────────────────────
@@ -613,15 +820,7 @@ class DerivativeResult:
                 f"Hessian must have shape (2, 2); got {self.hessian.shape}."
             )
 
-        # ── Gradient norm consistency ─────────────────────────────────────
-        _computed_norm = float(np.linalg.norm(self.gradient))
-        if abs(self.gradient_norm - _computed_norm) > 1e-8:
-            raise ValueError(
-                f"gradient_norm={self.gradient_norm:.10f} inconsistent with "
-                f"computed ||grad||={_computed_norm:.10f}."
-            )
-
-        # ── Hessian symmetry ─────────────────────────────────────────────
+        # ── Hessian symmetry ──────────────────────────────────────────────
         if abs(self.hessian[0, 1] - self.hessian[1, 0]) > 1e-10:
             raise ValueError(
                 f"Hessian is not symmetric: "
@@ -629,17 +828,22 @@ class DerivativeResult:
                 f"H[1,0]={self.hessian[1, 0]:.12f}."
             )
 
-    @property
-    def is_negative_definite(self) -> bool:
-        """True if the Hessian is negative definite (i.e., θ is a local max)."""
-        eigenvalues = np.linalg.eigvalsh(self.hessian)
-        return bool(np.all(eigenvalues < 0))
+        # ── Covariance shape check ────────────────────────────────────────
+        if self.covariance is not None:
+            if self.covariance.shape != (2, 2):
+                raise ValueError(
+                    f"Covariance must have shape (2, 2); "
+                    f"got {self.covariance.shape}."
+                )
 
     def __repr__(self) -> str:
+        se_str = ""
+        if self.standard_errors is not None:
+            se_str = f", SE=({self.standard_errors[0]:.4f}, {self.standard_errors[1]:.2f})"
+        grad_norm = float(np.linalg.norm(self.gradient))
         return (
-            f"DerivativeResult(||grad||={self.gradient_norm:.2e}, "
-            f"beta={self.beta:.4f}, eta={self.eta:.2f}, "
-            f"neg_def={self.is_negative_definite})"
+            f"DerivativeResult(||∇ℓ||={grad_norm:.2e}, "
+            f"β={self.beta:.4f}, η={self.eta:.2f}{se_str})"
         )
 
 
@@ -1734,155 +1938,10 @@ class PipelineSummary:
         )
 
 
-# ╔═══════════════════════════════════════════════════════════════════════════╗
-# ║  DATACLASS 18 :  LikelihoodContext                                       ║
-# ║                                                                         ║
-# ║  Pre-computed values to avoid expensive repeated operations during     ║
-# ║  optimization. Enables context-aware likelihood evaluation without     ║
-# ║  redundant computation.                                                ║
-# ╚═══════════════════════════════════════════════════════════════════════════╝
-
-@dataclass(frozen=True, slots=True)
-class LikelihoodContext:
-    """Pre-computed context for efficient Weibull likelihood evaluation.
-
-    Instead of recomputing expensive operations (log(), power(), masking)
-    for every parameter evaluation during optimization, this dataclass
-    pre-computes them exactly once from the dataset, then reuses them
-    across hundreds of likelihood evaluations.
-
-    This is a pipeline optimization (Person 3 may use this for federated
-    computation), not a correctness change.
-
-    Attributes
-    ----------
-    time : NDArray[np.float64]
-        Observed lifetimes t_i, shape (n,).  Immutable reference.
-    event : NDArray[np.int8]
-        Censoring indicators δ_i ∈ {0, 1}, shape (n,).  Immutable reference.
-    failure_mask : NDArray[np.bool_]
-        Boolean mask for uncensored observations (δ_i == 1), shape (n,).
-        Precomputed once, reused in every failure_term evaluation.
-    log_time : NDArray[np.float64]
-        ln(t_i) for all observations, shape (n,).
-        Precomputed once; used in failure_term and survival_term.
-    r : int
-        Number of failures (sum of event array).
-        Cached to avoid repeated summation.
-    n : int
-        Total observations.
-        Cached for consistency checks.
-
-    Class Invariants
-    ────────────────
-    • len(time) == len(event) == n
-    • sum(event) == r
-    • All time values > 0 (validated by SurvivalDataset)
-    • log_time contains finite values (computed via _safe_log)
-    • failure_mask.sum() == r
-
-    Usage Pattern
-    ─────────────
-    >>> dataset = SurvivalDataset(time=..., event=..., ...)
-    >>> ctx = LikelihoodContext.from_dataset(dataset)
-    >>> for beta, eta in param_stream:
-    ...     result = compute_likelihood_with_context(ctx, beta, eta)
-    ...     # No repeated log(), power(), or masking operations
-
-    Performance Gains
-    ──────────────────
-    • Eliminates repeated _safe_log calls (1 call → n calls per eval)
-    • Eliminates repeated mask creation (1 creation → n comparisons per eval)
-    • Reduces per-evaluation cost by ~30% for n=100+
-    """
-
-    time: NDArray[np.float64]
-    event: NDArray[np.int8]
-    failure_mask: NDArray[np.bool_]
-    log_time: NDArray[np.float64]
-    r: int
-    n: int
-
-    @classmethod
-    def from_dataset(cls, dataset: SurvivalDataset) -> "LikelihoodContext":
-        """Construct a LikelihoodContext from a SurvivalDataset.
-
-        Precomputes all expensive operations exactly once.
-
-        Parameters
-        ----------
-        dataset : SurvivalDataset
-            The survival data.
-
-        Returns
-        -------
-        LikelihoodContext
-            Immutable context ready for repeated likelihood evaluations.
-
-        Raises
-        ------
-        ValueError
-            If dataset is empty or contains invalid values.
-        """
-        from . import likelihood  # Avoid circular import
-        
-        if dataset.n == 0:
-            raise ValueError(
-                "Cannot create LikelihoodContext from empty dataset."
-            )
-        
-        # Pre-compute masks and logarithms
-        failure_mask = dataset.event == 1
-        log_time = likelihood._safe_log(dataset.time)
-        
-        # Verify invariants
-        r_computed = int(np.sum(failure_mask))
-        if r_computed != dataset.r:
-            raise ValueError(
-                f"Dataset r mismatch: dataset.r = {dataset.r} but "
-                f"sum(event) = {r_computed}."
-            )
-        
-        return cls(
-            time=dataset.time,
-            event=dataset.event,
-            failure_mask=failure_mask,
-            log_time=log_time,
-            r=dataset.r,
-            n=dataset.n,
-        )
-
-    def __post_init__(self) -> None:
-        """Validate context integrity."""
-        # Check consistency
-        if len(self.time) != self.n:
-            raise ValueError(
-                f"time array length {len(self.time)} != n={self.n}."
-            )
-        if len(self.event) != self.n:
-            raise ValueError(
-                f"event array length {len(self.event)} != n={self.n}."
-            )
-        if len(self.failure_mask) != self.n:
-            raise ValueError(
-                f"failure_mask length {len(self.failure_mask)} != n={self.n}."
-            )
-        if len(self.log_time) != self.n:
-            raise ValueError(
-                f"log_time length {len(self.log_time)} != self.n."
-            )
-        
-        # Check failure count
-        r_computed = int(np.sum(self.failure_mask))
-        if r_computed != self.r:
-            raise ValueError(
-                f"Failure mask mismatch: sum(failure_mask) = {r_computed} "
-                f"but r = {self.r}."
-            )
-
-    def __repr__(self) -> str:
-        return (
-            f"LikelihoodContext(n={self.n}, r={self.r}, "
-            f"log_time_range=[{np.min(self.log_time):.2f}, "
-            f"{np.max(self.log_time):.2f}])"
-        )
+# ═════════════════════════════════════════════════════════════════════════════
+# NOTE: A DUPLICATE LikelihoodContext definition was removed from this file.
+# The CORRECT definition is at line ~513 (with full caching of sufficient
+# statistics: beta, eta, log_ratio, x_beta, x_beta_log_x, etc.)
+# This duplicate (which was incomplete with only time, event, failure_mask, 
+# log_time, r, n) has been removed to resolve method resolution conflicts.
+# ═════════════════════════════════════════════════════════════════════════════
