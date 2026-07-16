@@ -1,0 +1,20 @@
+from Compiler.types import sint, sfix
+from Compiler.library import print_ln
+
+NUM_OPERATORS = 2
+
+total_nf = sint(0)
+total_s1 = sfix(0)
+total_s2 = sfix(0)
+total_s3 = sfix(0)
+
+for player in range(NUM_OPERATORS):
+    total_nf += sint.get_input_from(player)
+    total_s1 += sfix.get_input_from(player)
+    total_s2 += sfix.get_input_from(player)
+    total_s3 += sfix.get_input_from(player)
+
+print_ln("%s", total_nf.reveal())
+print_ln("%s", total_s1.reveal())
+print_ln("%s", total_s2.reveal())
+print_ln("%s", total_s3.reveal())
