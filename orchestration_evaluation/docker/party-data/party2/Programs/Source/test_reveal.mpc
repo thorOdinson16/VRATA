@@ -1,7 +1,0 @@
-from Compiler.types import sint
-from Compiler.library import print_ln
-
-a = sint.get_input_from(0)
-b = sint.get_input_from(1)
-total = a + b
-print_ln("%s", total.reveal())

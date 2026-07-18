@@ -51,3 +51,6 @@ test_phase5_validation.py
 test_refactoring.py
 test_care_loader_validation.py
 test_rectifications.py
+
+
+orchestration_evaluation/docker/party-data/

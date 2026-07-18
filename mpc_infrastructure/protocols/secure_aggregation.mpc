@@ -1,7 +1,7 @@
 from Compiler.types import sint, sfix
 from Compiler.library import print_ln
 
-NUM_OPERATORS = 2
+NUM_OPERATORS = 3  # Change this for a different fleet size.
 
 total_nf = sint(0)
 total_s1 = sfix(0)

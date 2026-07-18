@@ -32,7 +32,7 @@
 # Required env vars (set per-service in docker-compose.yml):
 #   PLAYER_ID    -- 0, 1, or 2
 #   NUM_PLAYERS  -- 3
-#   PROGRAM      -- secure_aggregation_3party
+#   PROGRAM      -- secure_aggregation
 #   PORT_BASE    -- default 5000, must match across all 3 containers
 #   IP_FILE      -- path to the hosts file (docker_mpc_adapter.py's
 #                    prepare_party_dir() writes this into each party's
@@ -42,7 +42,7 @@ set -euo pipefail
 
 : "${PLAYER_ID:?PLAYER_ID env var required}"
 : "${NUM_PLAYERS:=3}"
-: "${PROGRAM:=secure_aggregation_3party}"
+: "${PROGRAM:=secure_aggregation}"
 : "${PORT_BASE:=5000}"
 : "${IP_FILE:=/mp-spdz/Player-Data/HOSTS}"
 

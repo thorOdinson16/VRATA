@@ -43,7 +43,7 @@ services:
     environment:
       PLAYER_ID: "0"
       NUM_PLAYERS: "3"
-      PROGRAM: secure_aggregation_3party
+      PROGRAM: secure_aggregation
       COORD_HOST: party0
       PORT_BASE: "5000"
     volumes:
@@ -62,7 +62,7 @@ services:
     environment:
       PLAYER_ID: "1"
       NUM_PLAYERS: "3"
-      PROGRAM: secure_aggregation_3party
+      PROGRAM: secure_aggregation
       COORD_HOST: party0
       PORT_BASE: "5000"
     volumes:
@@ -81,7 +81,7 @@ services:
     environment:
       PLAYER_ID: "2"
       NUM_PLAYERS: "3"
-      PROGRAM: secure_aggregation_3party
+      PROGRAM: secure_aggregation
       COORD_HOST: party0
       PORT_BASE: "5000"
     volumes:
