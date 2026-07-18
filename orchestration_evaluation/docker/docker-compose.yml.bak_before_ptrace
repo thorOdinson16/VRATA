@@ -1,0 +1,86 @@
+# orchestration_evaluation/docker/docker-compose.yml
+#
+# Real network separation for the 3 MPC parties. Each party gets its own
+# container and its own bind-mounted directory -- NOT a shared
+# Player-Data/ folder like the single-machine version (mpc_adapter.py).
+# party1's container has no filesystem path that leads to operator 0's
+# or operator 2's input file or private key. They can only reach each
+# other over `vrata-mpc-net`, exactly like real separate hosts would.
+#
+# docker_mpc_adapter.py populates ./party-data/party{0,1,2}/ before each
+# `docker compose run` (see its prepare_party_dir()): each gets its own
+# Input-P<i>-0, its own private key, and everyone's public certs (that's
+# the real MP-SPDZ trust model -- public certs aren't secret).
+#
+# Usage is per-round, not long-running: docker_mpc_adapter.py calls
+# `docker compose run --rm partyN` for all three concurrently, once per
+# Newton iteration's aggregate() call -- mirrors how RealMPCAggregator
+# already treats one aggregate() as one MP-SPDZ execution.
+#
+# Deliberately NO `depends_on: party0` on party1/party2. docker_mpc_adapter.py
+# already launches party0 itself as one of the three concurrent `run`
+# calls; adding depends_on here makes Compose ALSO auto-start a second,
+# separate party0 service container to satisfy the dependency, which
+# collides with (or silently duplicates) the one we actually launched --
+# this is what caused "Connection reset by peer" and container name
+# conflicts in testing. party0 being ready before party1/party2 connect
+# is handled by mascot-party.x's own connection retry, not by Compose.
+
+services:
+  party0:
+    build:
+      context: ../..
+      dockerfile: orchestration_evaluation/docker/Dockerfile
+    image: vrata-mpc-party:latest
+    environment:
+      PLAYER_ID: "0"
+      NUM_PLAYERS: "3"
+      PROGRAM: secure_aggregation_3party
+      COORD_HOST: party0
+      PORT_BASE: "5000"
+    volumes:
+          - ./party-data/party0/Player-Data:/mp-spdz/Player-Data
+          - ./party-data/party0/Programs:/mp-spdz/Programs:ro
+    networks:
+      - vrata-mpc-net
+
+  party1:
+    build:
+      context: ../..
+      dockerfile: orchestration_evaluation/docker/Dockerfile
+    image: vrata-mpc-party:latest
+    environment:
+      PLAYER_ID: "1"
+      NUM_PLAYERS: "3"
+      PROGRAM: secure_aggregation_3party
+      COORD_HOST: party0
+      PORT_BASE: "5000"
+    volumes:
+      - ./party-data/party1/Player-Data:/mp-spdz/Player-Data
+      - ./party-data/party1/Programs:/mp-spdz/Programs:ro
+    networks:
+      - vrata-mpc-net
+
+  party2:
+    build:
+      context: ../..
+      dockerfile: orchestration_evaluation/docker/Dockerfile
+    image: vrata-mpc-party:latest
+    environment:
+      PLAYER_ID: "2"
+      NUM_PLAYERS: "3"
+      PROGRAM: secure_aggregation_3party
+      COORD_HOST: party0
+      PORT_BASE: "5000"
+    volumes:
+      - ./party-data/party2/Player-Data:/mp-spdz/Player-Data
+      - ./party-data/party2/Programs:/mp-spdz/Programs:ro
+    networks:
+      - vrata-mpc-net
+
+networks:
+  # Isolated bridge network -- containers reach each other by service
+  # name (Docker's embedded DNS), not localhost. No ports published to
+  # the host; nothing outside this network can reach a party directly.
+  vrata-mpc-net:
+    driver: bridge

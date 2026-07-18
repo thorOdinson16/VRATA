@@ -36,6 +36,7 @@ Thumbs.db
 # --- Misc ---
 *.bak
 *.tmp
+repomix-output.md
 
 # --- Project-specific ignores ---
 

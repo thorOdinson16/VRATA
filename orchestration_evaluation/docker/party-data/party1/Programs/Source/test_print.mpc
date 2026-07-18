@@ -1,0 +1,2 @@
+from Compiler.library import print_ln
+print_ln("HELLO FROM PARTY 0")
