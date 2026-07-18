@@ -31,6 +31,12 @@ class SecureAggregator:
         self._runner = MPCRunner(mp_spdz_root)
         self._protocol = protocol
         self._serializer = MPCSerializer(PLAYER_DATA_DIR)
+        self._protocol_file = (
+            Path(__file__).resolve().parent.parent
+            / "protocols"
+            / f"{PROTOCOL_NAME}.mpc"
+        )
+        self._compiled = False
 
     @property
     def protocol(self) -> str:
@@ -46,17 +52,14 @@ class SecureAggregator:
 
         self._serializer.write_inputs(contributions)
 
-        protocol_file = (
-            Path(__file__).resolve().parent.parent
-            / "protocols"
-            / f"{PROTOCOL_NAME}.mpc"
-        )
-
-        self._runner.compile_program(protocol_file)
+        if not self._compiled:
+            self._runner.compile_program(self._protocol_file)
+            self._compiled = True
 
         result = self._runner.run(
             self._protocol,
             PROTOCOL_NAME,
+            num_players=len(contributions),
         )
 
         return self._serializer.parse_output(

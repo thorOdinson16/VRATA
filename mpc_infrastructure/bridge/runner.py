@@ -4,6 +4,7 @@ Utilities for executing MP-SPDZ protocols.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -71,9 +72,15 @@ class MPCRunner:
         self,
         protocol: str,
         program: str,
+        num_players: int | None = None,
     ) -> subprocess.CompletedProcess:
         """
         Execute an MP-SPDZ program.
+
+        If *num_players* is given, PLAYERS is set in the subprocess
+        environment -- Scripts/mascot.sh defaults to 2 parties without
+        this, which silently hangs when get_input_from(2) expects a
+        3rd party that was never launched.
         """
 
         script = self.protocol_script(protocol)
@@ -83,10 +90,15 @@ class MPCRunner:
                 f"MP-SPDZ launcher not found: {script}"
             )
 
+        env = None
+        if num_players is not None:
+            env = {**os.environ, "PLAYERS": str(num_players)}
+
         return subprocess.run(
             [str(script), program],
             cwd=self._mp_spdz_root,
             check=True,
             text=True,
             capture_output=True,
+            env=env,
         )

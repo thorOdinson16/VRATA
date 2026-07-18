@@ -1,21 +1,21 @@
 {
   "metadata": {
-    "config_hash": "7b4217219e96b8e4e54f731af3b1bd42ee1abee8caee0d85f6cc570759912908",
+    "config_hash": "05b051c85b7b7f6fc23dc83f74c0ccf005986d76a9404476f8436ea6fd924574",
     "dataset_name": "Phase5_Weibull_MLE",
     "engine_name": "VRATA-MLE",
     "engine_version": "5.0.0",
-    "generated_at_utc": "2026-07-11T20:24:03.755474+00:00",
-    "hostname": "abhi-OMEN-Slim-Gaming-Laptop-16-an0xxx",
+    "generated_at_utc": "2026-07-15T20:55:52.138593+00:00",
+    "hostname": "abyud-laptop",
     "manifest_version": "1.0.0",
     "n_entries": 3,
-    "numpy_version": "2.4.6",
-    "os_platform": "Linux-6.17.0-35-generic-x86_64-with-glibc2.39",
-    "pipeline_version": "3.12.3",
+    "numpy_version": "2.2.6",
+    "os_platform": "Linux-6.8.0-134-generic-x86_64-with-glibc2.35",
+    "pipeline_version": "3.10.12",
     "project": "GUHYA / VRATA — Federated Wind-Turbine Reliability",
-    "python_version": "3.12.3 (main, Mar 23 2026, 19:04:32) [GCC 13.3.0]",
-    "repository": "67e674c",
+    "python_version": "3.10.12 (main, Jun 22 2026, 18:55:27) [GCC 11.4.0]",
+    "repository": "d520ebb",
     "schema_version": "2.0.0",
-    "scipy_version": "1.17.1"
+    "scipy_version": "1.15.3"
   },
   "results": [
     {
@@ -51,7 +51,7 @@
         },
         "goodness_of_fit": {
           "anderson_darling_critical": null,
-          "anderson_darling_statistic": 2.808166,
+          "anderson_darling_statistic": null,
           "ks_p_value": 0.000372,
           "ks_passed": false,
           "ks_statistic": 0.545522
@@ -131,7 +131,7 @@
         },
         "goodness_of_fit": {
           "anderson_darling_critical": null,
-          "anderson_darling_statistic": 1.229133,
+          "anderson_darling_statistic": null,
           "ks_p_value": 0.042821,
           "ks_passed": false,
           "ks_statistic": 0.383229
@@ -211,7 +211,7 @@
         },
         "goodness_of_fit": {
           "anderson_darling_critical": null,
-          "anderson_darling_statistic": 1.386343,
+          "anderson_darling_statistic": null,
           "ks_p_value": 0.110111,
           "ks_passed": true,
           "ks_statistic": 0.320151
@@ -260,7 +260,7 @@
     }
   ],
   "summary": {
-    "generated_at": "2026-07-11T20:24:03.755474+00:00",
+    "generated_at": "2026-07-15T20:55:52.138593+00:00",
     "n_converged": 3,
     "n_entries": 3,
     "n_failed": 0

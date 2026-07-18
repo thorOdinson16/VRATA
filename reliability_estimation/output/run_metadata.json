@@ -1,5 +1,5 @@
 {
-  "timestamp_utc": "2026-07-11T20:24:03.768737+00:00",
+  "timestamp_utc": "2026-07-15T20:55:52.150314+00:00",
   "engine_name": "VRATA-MLE",
   "engine_version": "5.0.0",
   "cli_args": {
@@ -14,8 +14,8 @@
     "fail_fast": false
   },
   "resolved_config": {
-    "data_dir": "/home/abhi/Documents/vrata/data/processed",
-    "output_dir": "/home/abhi/Documents/vrata/reliability_estimation/output",
+    "data_dir": "/home/abyud/VRATA/data/processed",
+    "output_dir": "/home/abyud/VRATA/reliability_estimation/output",
     "run_scipy": true,
     "run_newton": true,
     "primary_solver": "scipy",
@@ -30,9 +30,9 @@
     "fail_fast": false
   },
   "environment": {
-    "python_version": "3.12.3",
-    "platform": "Linux-6.17.0-35-generic-x86_64-with-glibc2.39",
-    "numpy_version": "2.4.6"
+    "python_version": "3.10.12",
+    "platform": "Linux-6.8.0-134-generic-x86_64-with-glibc2.35",
+    "numpy_version": "2.2.6"
   },
-  "wall_clock_seconds": 0.082
+  "wall_clock_seconds": 0.081
 }
