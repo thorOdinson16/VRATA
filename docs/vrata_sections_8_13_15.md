@@ -64,38 +64,53 @@ generalizable finding for any Newton-Raphson MPC design using finite-
 difference derivatives over noisy or fixed-point aggregated data, not
 specific to this implementation.
 
-**Contribution 5 (Partial / Optional Extension) — Containerized,
-network-isolated deployment.**
+**Contribution 5 — Containerized, network-isolated deployment,
+end-to-end verified.**
 A 3-container Docker deployment (genuinely separate network namespaces,
-not simulated-on-one-host processes) was built and substantially
-debugged: five distinct integration issues were identified and resolved
-(coordination-mode address self-reporting failing across container
-boundaries; a read-only volume mount conflicting with MASCOT's runtime
-MAC-key generation; a YAML configuration defect; a container/network-
-alias lifecycle bug causing stale containers to intercept new runs; and
-stdout buffering masking retry behavior during diagnosis). A sixth issue
-— an unresolved hang during cryptographic domain-parameter generation,
-specific to the containerized runtime and not reproducible on bare
-metal — was root-caused to the parameter-generation phase but not
-resolved within the available time. This contribution is reported as
-partial: the debugging trail itself demonstrates the specific
-engineering challenges of moving simulated-party MPC to genuinely
-isolated multi-host deployment, which is valuable information for any
-follow-on work even though the deployment itself did not reach a
-passing end-to-end run.
+not simulated-on-one-host processes) was built, debugged, and confirmed
+working end-to-end. Six distinct integration issues were identified and
+resolved: coordination-mode address self-reporting failing across
+container boundaries; a read-only volume mount conflicting with
+MASCOT's runtime MAC-key generation; a YAML configuration defect; a
+container/network-alias lifecycle bug causing stale containers to
+intercept new runs; stdout buffering masking retry behavior during
+diagnosis; and a Schedule-file/Bytecode-file pairing bug (the Schedule
+copy step used a glob pattern assuming a per-thread numeric suffix that
+MP-SPDZ's single-threaded Schedule files don't carry, so no Schedule
+file was ever copied into each party's container, causing the runtime
+to hang parsing an incomplete program). A seventh issue was found
+during multi-run testing: cleanup-and-rebuild logic that ran on every
+MPC call instead of once per deployment lifetime caused the network to
+be torn down and recreated mid-run, racing against that run's own
+in-flight containers on the second and later calls; moving cleanup to
+run once, at deployment construction, resolved it. The final deployment
+converges to β = 16.011091, η = 9771.683954 — bit-identical to the
+single-host MASCOT result — across all 27 MPC calls, with genuinely
+network-isolated containers (no shared filesystem between operators),
+confirming the correctness result holds independent of deployment
+topology. Communication cost was measured separately for this topology:
+13279.79 MB total, roughly 4× the single-host figure, consistent with
+real inter-container network-stack overhead that a shared-host
+loopback path doesn't incur — a genuine, useful data point on the
+communication-cost gap between simulated and topology-realistic MPC
+deployment. Container startup sequencing was also observed to be
+noticeably slower and more variable than single-host process startup
+(runs ranged from roughly 25s to 110s+ wall-clock for the same 27-call
+protocol), which is itself a relevant deployment characteristic rather
+than a defect.
 
 ---
 
 ## 13. Future Scope
 
-- **Resolve the Phase 4 containerization hang.** The root cause was
-  narrowed to MP-SPDZ's cryptographic domain-parameter generation step
-  inside the Docker runtime (confirmed not a networking, mount,
-  configuration, or entropy-availability issue — `entropy_avail` was
-  measured at a normal 256 on the host kernel). Follow-on work should
-  instrument this step directly (e.g., strace/ltrace on the hung
-  process, or testing an alternative container base image) rather than
-  working around it at the orchestration layer as this project did.
+- **Reduce Docker deployment startup variance.** The containerized
+  deployment is correct and fully resolved, but container startup
+  timing is noticeably more variable than single-host process startup
+  (observed range: ~25s–110s+ for an identical 27-call protocol run).
+  Follow-on work could investigate whether this stems from Docker
+  Compose's per-`run` container lifecycle overhead versus a
+  longer-lived container model, and whether persistent containers
+  (see the next bullet) would also address this.
 
 - **Genuine multi-host deployment**, once containerization is resolved
   — running each simulated operator on physically or virtually separate
@@ -179,14 +194,17 @@ quantization — requiring deliberate step-size and convergence-tolerance
 adjustments beyond what a noiseless implementation needs. Second,
 migrating from simulated-party MPC (all parties as processes on one
 host) to genuinely network-isolated multi-container deployment surfaced
-a substantial and specific set of integration challenges — five of
-which were identified and resolved, with a sixth, related to
-cryptographic parameter generation inside the container runtime,
-remaining open. This is itself a useful empirical finding: the gap
-between "MPC protocol works" and "MPC protocol is deployable across
-genuinely separate organizations" is nontrivial and worth accounting
-for explicitly in any real-world VRATA deployment plan, rather than
-assumed away.
+a substantial set of integration challenges — seven were identified and
+resolved, and the deployment now reproduces the single-host result
+exactly (β = 16.011091, η = 9771.683954) across all 27 MPC calls, with
+genuine network isolation between operators. This is itself a useful
+empirical finding: the gap between "MPC protocol works" and "MPC
+protocol is deployable across genuinely separate organizations" is
+nontrivial — even after resolving every integration issue, the
+network-isolated deployment showed roughly 4× the communication cost
+and meaningfully more variable startup timing than the single-host
+baseline — and is worth accounting for explicitly in any real-world
+VRATA deployment plan, rather than assumed away.
 
 Overall, the results validate VRATA's central hypothesis while also
 surfacing concrete, previously undocumented engineering considerations

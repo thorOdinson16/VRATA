@@ -56,14 +56,18 @@ HOSTS_FILENAME = "HOSTS"
 
 _DATA_SENT_RE = re.compile(r"(?:Global d|D)ata sent\s*=\s*([\d.]+)\s*MB", re.IGNORECASE)
 
+
 def _cleanup_stale_containers_and_network() -> None:
     """Remove orphaned containers and network from a prior killed run.
 
     When a run is interrupted (Ctrl-C, OOM, etc.), `docker compose run`
     containers may not be cleaned up. Their presence claims DNS aliases
     (party0/party1/party2) on the network, preventing a fresh run from
-    registering those aliases on its own containers. This runs
-    defensively at the start of every aggregate() call.
+    registering those aliases on its own containers. Runs once, at
+    DockerMPCAggregator construction -- NOT per aggregate() call, since
+    a full driver run makes ~27 aggregate() calls and tearing the
+    network down/up between them races against the run's own
+    in-flight containers.
     """
 
     result = subprocess.run(
@@ -85,7 +89,8 @@ def _cleanup_stale_containers_and_network() -> None:
         cwd=DOCKER_DIR,
         capture_output=True,
     )
-    
+
+
 class DockerMPCAggregator:
     """Drop-in replacement for RealMPCAggregator, backed by three
     network-separated Docker containers."""
@@ -93,6 +98,17 @@ class DockerMPCAggregator:
     def __init__(self) -> None:
         self.call_count = 0
         self.total_data_sent_mb = 0.0
+
+        # Clean up any leftover containers/network from a PREVIOUS killed
+        # run, once, here at construction. This used to run at the top of
+        # every aggregate() call instead -- which meant every one of the
+        # ~27 calls in a full driver run tore down and recreated the
+        # network mid-run, racing its own just-started containers against
+        # `docker compose down`'s teardown. That race is what caused the
+        # 2nd aggregate() call to hang waiting on a network that was
+        # simultaneously being removed by the 1st call's cleanup-on-next-
+        # call code path.
+        _cleanup_stale_containers_and_network()
 
         self._build_image()
 
@@ -179,8 +195,6 @@ class DockerMPCAggregator:
     def aggregate(self, contributions: list[LocalContribution]) -> LocalContribution:
         if len(contributions) != NUM_PLAYERS:
             raise ValueError(f"Expected exactly {NUM_PLAYERS} contributions, got {len(contributions)}")
-
-        _cleanup_stale_containers_and_network()
 
         for player in range(NUM_PLAYERS):
             self.prepare_party_dir(player, contributions)

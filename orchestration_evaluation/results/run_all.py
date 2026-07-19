@@ -89,6 +89,33 @@ def run_all() -> list[dict]:
         rows.append({"method": "Fleet MLE (real MPC)", "status": f"FAILED: {e}"})
         print(f"  FAILED: {e}  (MP-SPDZ not installed/built? see driver_mpc.py docstring)")
 
+    # --- Fleet MLE, real MPC aggregator, network-isolated Docker deployment ---
+    print("=== driver_mpc_docker.py (real MP-SPDZ, 3 isolated containers) ===")
+    try:
+        from orchestration_evaluation import driver_mpc_docker
+
+        result = driver_mpc_docker.run(verbose=False)
+        rows.append({
+            "method": "Fleet MLE (real MPC, Docker-isolated)",
+            "beta": result["beta"],
+            "eta": result["eta"],
+            "beta_pct_error": pct_error(result["beta"], TRUE_BETA),
+            "eta_pct_error": pct_error(result["eta"], TRUE_ETA),
+            "n_iter": result["n_iter"],
+            "elapsed_seconds": round(result["elapsed_seconds"], 4),
+            "mpc_calls": result["mpc_calls"],
+            "total_data_sent_mb": round(result["total_data_sent_mb"], 4),
+            "status": "OK",
+        })
+        print(
+            f"  beta={result['beta']:.6f} eta={result['eta']:.6f} "
+            f"({result['n_iter']} iters, {result['elapsed_seconds']:.4f}s, "
+            f"{result['mpc_calls']} MPC calls, {result['total_data_sent_mb']:.4f} MB)"
+        )
+    except Exception as e:
+        rows.append({"method": "Fleet MLE (real MPC, Docker-isolated)", "status": f"FAILED: {e}"})
+        print(f"  FAILED: {e}  (Docker not available/built? see driver_mpc_docker.py docstring)")
+
     # --- Baseline 1: local-only ---
     print("=== Baseline: local-only ===")
     try:
