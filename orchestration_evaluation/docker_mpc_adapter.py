@@ -54,7 +54,11 @@ PARTY_NAMES = [f"party{i}" for i in range(NUM_PLAYERS)]
 
 HOSTS_FILENAME = "HOSTS"
 
-_DATA_SENT_RE = re.compile(r"(?:Global d|D)ata sent\s*=\s*([\d.]+)\s*MB", re.IGNORECASE)
+# Match ONLY the "Global data sent = X MB (all parties)" line. Every party
+# prints both its own "Data sent = Y MB (party i only)" line and the same
+# all-party global total; matching both and summing over all three parties
+# previously inflated the reported figure by exactly 4x (3*Y + 3*X = 4*X).
+_DATA_SENT_RE = re.compile(r"Global data sent\s*=\s*([\d.]+)\s*MB", re.IGNORECASE)
 
 
 def _cleanup_stale_containers_and_network() -> None:
@@ -247,9 +251,11 @@ class DockerMPCAggregator:
         # (confirmed via a real run: it was landing on stderr, so this
         # regex silently matched nothing and total_data_sent_mb stayed
         # 0.0000 even on successful runs).
-        for name in outputs:
-            combined = outputs[name] + "\n" + stderrs.get(name, "")
-            for match in _DATA_SENT_RE.finditer(combined):
-                self.total_data_sent_mb += float(match.group(1))
+        # The global total is identical on every party, so count it once
+        # (from party0) -- summing it across parties would triple-count.
+        combined = outputs["party0"] + "\n" + stderrs.get("party0", "")
+        match = _DATA_SENT_RE.search(combined)
+        if match:
+            self.total_data_sent_mb += float(match.group(1))
         serializer = MPCSerializer(DOCKER_DIR / "party-data" / "party0" / "Player-Data")
         return serializer.parse_output(outputs["party0"])
